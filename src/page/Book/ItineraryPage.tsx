@@ -4,7 +4,8 @@ import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { useOutletContext, useParams } from "react-router-dom";
 import { useIsMutating } from "@tanstack/react-query";
 import moment from "moment";
-import { MapIcon, RefreshCw, X } from "lucide-react";
+import { MapIcon, RefreshCw, X, Users, User } from "lucide-react";
+import useTripMembers from "../../hooks/tripMember/UseTripMembers";
 import useAuth from "../../hooks/UseAuth";
 import useMediaQuery from "../../hooks/UseMediaQuery";
 import useItinerarys from "../../hooks/itinerary/UseItinerarys";
@@ -24,7 +25,8 @@ import type { PlaceVM } from "../../models/types/PlaceTypes";
 import type { TripVM } from "../../models/types/TripTypes";
 import { ITINERARY_CATEGORIES } from "../../constants/Categories";
 import { getItinerarySyncErrorMessage } from "../../utils/ItinerarySyncUtil";
-import { computeDayTimelineSchedule, compareItineraryActivities } from "../../utils/ItineraryTimeUtil";
+import { computeDayTimelineSchedule, compareItineraryActivities, reorderActivitiesWithTime } from "../../utils/ItineraryTimeUtil";
+import { buildMemberOptions, filterDayActivities, mergeReorderedActivities } from "../../utils/ItineraryParticipantUtil";
 import useTripWeather from "../../hooks/weather/useTripWeather";
 import LiveTravelFocusCard from "../../components/itinerary/LiveTravelFocusCard";
 import BackgroundPlaceMap from "../../components/place/BackgroundPlaceMap";
@@ -45,6 +47,26 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const { id: paramsId } = useParams<{ id: string }>();
     const tripId = tripIdOverride || paramsId;
     const { data: itinerarys, isLoading } = useItinerarys(tripId);
+    const { data: tripMembers = [] } = useTripMembers(tripId, !!tripId);
+    const { options: memberOptions, nameMap: memberNameMap } = useMemo(
+        () => buildMemberOptions(tripMembers, session?.user?.id),
+        [tripMembers, session?.user?.id]
+    );
+    const [memberFilter, setMemberFilter] = useState<string>("me");
+    const effectiveMemberFilter = memberFilter === "me" ? (session?.user?.id || "all") : memberFilter;
+
+    const fullDaysMap = useMemo(
+        () => Object.fromEntries((itinerarys || []).map((d) => [d.id, d])),
+        [itinerarys]
+    );
+    const filteredItineraries = useMemo(
+        () => itinerarys?.map((d) => filterDayActivities(d, effectiveMemberFilter)),
+        [itinerarys, effectiveMemberFilter]
+    );
+    const hasSplitActivities = useMemo(
+        () => itinerarys?.some((d) => d.activities?.some((a) => Array.isArray(a.participantIds) && a.participantIds.length > 0)) ?? false,
+        [itinerarys]
+    );
     const { insert: insertDay, update: updateDay, remove: removeDay, sync: syncDays, anyPending } = useItineraryMutations();
     const contextData = useOutletContext<BookLayoutContextType | null>();
     const tripData = tripDataOverride || contextData?.tripData;
@@ -67,9 +89,9 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
         const ids = previous.tripId === tripId ? previous.ids : [];
         return ids.includes(id) ? previous : { tripId, ids: [...ids, id] };
     }), [tripId]);
-    const loadedItineraries = useMemo(() => itinerarys?.filter(day => isPrinting || (showMobileMap && selectedDayFilter === "all") || day.id === selectedDayFilter ||
+    const loadedItineraries = useMemo(() => filteredItineraries?.filter(day => isPrinting || (showMobileMap && selectedDayFilter === "all") || day.id === selectedDayFilter ||
         (selectedDayFilter === "all" && loadedDays.tripId === tripId && loadedDays.ids.includes(day.id))),
-        [itinerarys, isPrinting, showMobileMap, selectedDayFilter, loadedDays, tripId]);
+        [filteredItineraries, isPrinting, showMobileMap, selectedDayFilter, loadedDays, tripId]);
     const placeIds = useMemo(() => Array.from(new Set(loadedItineraries?.flatMap(day => day.activities?.map(activity => activity.linkId).filter(Boolean) || []) || [])), [loadedItineraries]);
     const { placeMap: linkedPlacesMap } = useTripPlacesBatch(tripId, placeIds);
     const [syncMessage, setSyncMessage] = useState("");
@@ -87,8 +109,9 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const { dayPlacesMap, dayPlaceCounts } = useMemo(() => {
         const dMap: Record<string, PlaceVM[]> = { all: [] };
         const dCounts: Record<string, number> = {};
-        if (Array.isArray(itinerarys)) {
-            itinerarys.forEach((d) => {
+        if (Array.isArray(filteredItineraries)) {
+            filteredItineraries.forEach((d) => {
+
                 const validPlaces: PlaceVM[] = [];
                 d.activities?.forEach((a) => {
                     const p = a.linkId ? linkedPlacesMap[a.linkId] : null;
@@ -101,8 +124,10 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                 dCounts[d.id] = d.activities?.filter(activity => activity.linkId).length || 0;
             });
         }
+
+
         return { dayPlacesMap: dMap, dayPlaceCounts: dCounts };
-    }, [itinerarys, linkedPlacesMap]);
+    }, [filteredItineraries, linkedPlacesMap]);
 
     const [hoveredPlace, setHoveredPlace] = useState<{ id: string | null; index: number | null }>({ id: null, index: null });
     const activeMapPlaces = useMemo(() => dayPlacesMap[selectedDayFilter] || [], [dayPlacesMap, selectedDayFilter]);
@@ -134,7 +159,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
         open: false, mode: "create",
         form: { is_utc: false, time_zone: null, activities: [], date: moment().format("YYYY-MM-DD"), day_number: 1, created_at: null, id: "", title: "", trip_id: tripId ?? "", updated_at: null, user_id: session?.user?.id || "", weekday: moment().format("ddd") }
     });
-    const [actModal, setActModal] = useState<{ open: boolean; mode: "create" | "edit"; day?: ItineraryVM; form: ItineraryActivitiy }>({
+    const [actModal, setActModal] = useState<{ open: boolean; mode: "create" | "edit"; day?: ItineraryVM; form: ItineraryActivitiy; transitTargetIds?: string[] }>({
         open: false, mode: "create",
         form: { time: moment().format("HH:mm"), title: "", desc: "", type: "sight", linkId: "", activityIndex: 0 }
     });
@@ -164,14 +189,43 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
         if (!actModal.day) return;
         setActivitySaveError("");
         try {
-        const acts = [...(actModal.day.activities || [])];
-        const edited = actModal.mode === "create" ? [...acts, actModal.form] : acts.map((a) => (a.activityIndex === actModal.form.activityIndex ? actModal.form : a));
+        const fullDay = fullDaysMap[actModal.day.id] || actModal.day;
+        const acts = [...(fullDay.activities || [])];
+        let nextForm = { ...actModal.form };
+        const targets = actModal.transitTargetIds || [];
+        if (!nextForm.participantIds || nextForm.participantIds.length !== 1) {
+            const origAct = actModal.mode === "edit" ? acts.find((a) => a.activityIndex === nextForm.activityIndex) : undefined;
+            const nextTransitByUser = { ...(origAct?.transitByUser || {}) };
+            if (targets.length > 0) {
+                for (const uid of targets) {
+                    nextTransitByUser[uid] = {
+                        transitMode: nextForm.transitMode,
+                        transitDuration: nextForm.transitDuration,
+                        transitDetails: nextForm.transitDetails,
+                    };
+                }
+                nextForm = {
+                    ...nextForm,
+                    transitMode: origAct?.transitMode,
+                    transitDuration: origAct?.transitDuration,
+                    transitDetails: origAct?.transitDetails,
+                    transitByUser: nextTransitByUser,
+                };
+            } else if (effectiveMemberFilter !== "all" && nextTransitByUser[effectiveMemberFilter]) {
+                delete nextTransitByUser[effectiveMemberFilter];
+                nextForm = {
+                    ...nextForm,
+                    transitByUser: Object.keys(nextTransitByUser).length > 0 ? nextTransitByUser : undefined,
+                };
+            }
+        }
+        const edited = actModal.mode === "create" ? [...acts, nextForm] : acts.map((a) => (a.activityIndex === nextForm.activityIndex ? nextForm : a));
         // Normalize each input zone before sorting activities in the list display zone.
-        const storage = toItineraryUpdate({ ...actModal.day, activities: edited });
-        const next = toItineraryVM({ ...actModal.day, activities: storage.activities ?? null }).activities || [];
-        next.sort((a, b) => compareItineraryActivities(a, b, actModal.day!)).forEach((a, i) => (a.activityIndex = i));
-        setSelectedDayFilter(actModal.day.id);
-        await updateDay.mutateAsync({ ...actModal.day, activities: next });
+        const storage = toItineraryUpdate({ ...fullDay, activities: edited });
+        const next = toItineraryVM({ ...fullDay, activities: storage.activities ?? null }).activities || [];
+        next.sort((a, b) => compareItineraryActivities(a, b, fullDay)).forEach((a, i) => (a.activityIndex = i));
+        setSelectedDayFilter(fullDay.id);
+        await updateDay.mutateAsync({ ...fullDay, activities: next });
         setActModal((prev) => ({ ...prev, open: false }));
         } catch (error) { setActivitySaveError(error instanceof Error ? error.message : "活動儲存失敗，請稍後再試。"); }
     };
@@ -179,13 +233,25 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const handleConfirmDelete = async () => {
         if (del.type === "day" && del.day) await removeDay.mutateAsync(del.day.id);
         if (del.type === "activity" && del.day && del.act) {
-            const next = (del.day.activities || []).filter((a) => a.activityIndex !== del.act?.activityIndex)
-                .sort((a, b) => compareItineraryActivities(a, b, del.day!))
+            const fullDay = fullDaysMap[del.day.id] || del.day;
+            const next = (fullDay.activities || []).filter((a) => a.activityIndex !== del.act?.activityIndex)
+                .sort((a, b) => compareItineraryActivities(a, b, fullDay))
                 .map((a, i) => ({ ...a, activityIndex: i }));
-            await updateDay.mutateAsync({ ...del.day, activities: next });
+            await updateDay.mutateAsync({ ...fullDay, activities: next });
         }
         setDel({ open: false, type: "", key: "" });
     };
+
+    const handleReorderActivities = useCallback(
+        async (day: ItineraryVM, oldIndex: number, newIndex: number) => {
+            const fullDay = fullDaysMap[day.id] || day;
+            const visibleActs = day.activities || [];
+            const reorderedVisible = reorderActivitiesWithTime(visibleActs, oldIndex, newIndex, fullDay);
+            const merged = mergeReorderedActivities(fullDay.activities || [], reorderedVisible, effectiveMemberFilter, fullDay);
+            await updateDay.mutateAsync({ ...fullDay, activities: merged });
+        },
+        [fullDaysMap, effectiveMemberFilter, updateDay]
+    );
 
     return (
         <div className={isPrinting ? "font-[Noto_Sans_TC] text-foreground block bg-white" : `h-full font-[Noto_Sans_TC] text-foreground flex flex-col ${tripData?.theme_config?.bg || "bg-background"} dark:bg-background overflow-hidden`}>
@@ -208,6 +274,51 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                         {syncDays.isPending ? "同步中…" : "同步旅程天數"}
                     </button>
                     <span role="status" className="text-xs text-muted-foreground">{syncMessage}</span>
+                    {(memberOptions.length > 1 || hasSplitActivities) && (
+                        <div className="flex items-center gap-1.5 flex-wrap ml-auto">
+                            <span className="text-[11px] font-bold text-muted-foreground hidden sm:inline">顯示行程：</span>
+                            <button
+                                type="button"
+                                onClick={() => setMemberFilter("me")}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                                    memberFilter === "me"
+                                        ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                                        : "glass-pill text-foreground hover:bg-white/80 dark:hover:bg-zinc-800 border-border/60"
+                                }`}
+                            >
+                                <User size={12} />
+                                <span>我的行程</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setMemberFilter("all")}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                                    memberFilter === "all"
+                                        ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                                        : "glass-pill text-foreground hover:bg-white/80 dark:hover:bg-zinc-800 border-border/60"
+                                }`}
+                            >
+                                <Users size={12} />
+                                <span>全部成員</span>
+                            </button>
+                            {memberOptions
+                                .filter((m) => !m.isMe)
+                                .map((m) => (
+                                    <button
+                                        key={m.userId}
+                                        type="button"
+                                        onClick={() => setMemberFilter(m.userId)}
+                                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
+                                            memberFilter === m.userId
+                                                ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                                                : "glass-pill text-foreground hover:bg-white/80 dark:hover:bg-zinc-800 border-border/60"
+                                        }`}
+                                    >
+                                        <span>{m.name}</span>
+                                    </button>
+                                ))}
+                        </div>
+                    )}
                 </div>
             )}
             <div className={isPrinting ? "space-y-6 overflow-visible" : "flex-1 flex flex-col min-h-0 px-3 sm:px-6 pt-2 pb-2 lg:pb-3 overflow-hidden gap-3"}>
@@ -219,7 +330,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                             <div className="space-y-2.5 shrink-0">
                                 <LiveTravelFocusCard
                                     trip={tripData}
-                                    itineraries={itinerarys}
+                                    itineraries={filteredItineraries || itinerarys}
                                     placesMap={linkedPlacesMap}
                                     weatherMap={weatherMap}
                                     selectedDayId={selectedDayFilter}
@@ -227,7 +338,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                                     theme={tripData?.theme_config}
                                 />
                                 <ItineraryDayTabBar
-                                    days={itinerarys}
+                                    days={filteredItineraries || itinerarys}
                                     selectedDayId={selectedDayFilter}
                                     onSelectDay={setSelectedDayFilter}
                                     onAddDay={() =>
@@ -262,7 +373,10 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                         <div className={isPrinting ? "block space-y-6" : "flex flex-col lg:flex-row gap-4 sm:gap-5 flex-1 min-h-0 overflow-hidden"}>
                             <div ref={scrollContainerRef} data-scroll-container="true" style={{ overflowAnchor: "none" }} className={isPrinting ? "w-full" : "w-full lg:max-w-[58%] flex-1 h-full overflow-y-auto no-scrollbar lg:pr-2 pb-28 lg:pb-8"}>
                                 <ItineraryList
-                            onLoadDay={onLoadDay} itinerarys={itinerarys} pcSelectedDayId={selectedDayFilter} itineraryPlacesMap={dayPlacesMap} placeMap={linkedPlacesMap}
+                            onLoadDay={onLoadDay} itinerarys={filteredItineraries} pcSelectedDayId={selectedDayFilter} itineraryPlacesMap={dayPlacesMap} placeMap={linkedPlacesMap}
+                            memberNameMap={memberNameMap}
+
+                            onReorderActivities={handleReorderActivities}
                             isEditing={isEditing} isPrinting={isPrinting} theme={tripData?.theme_config ?? null} scrollContainerRef={scrollContainerRef}
                             onAddActivityBtnClick={(day) => {
                                 const sched = day.activities ? computeDayTimelineSchedule(day.activities, day) : [];
@@ -270,11 +384,12 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                                 const defTime = last?.transit?.arrivalTime || last?.endTime || last?.startTime || "09:00";
                                 const defaultZone = tripLocalZone || day.time_zone || getBrowserTimeZone();
                                 setActivitySaveError("");
-                                setActModal({ open: true, mode: "create", day, form: { is_utc: true, time_zone: defaultZone, time_date: last?.transit.arrivalDate || day.date, time: defTime, title: "", desc: "", type: "sight", linkId: "", activityIndex: day.activities?.length || 0 } });
+                                const defaultParticipants = effectiveMemberFilter !== "all" && effectiveMemberFilter !== session?.user?.id ? [effectiveMemberFilter] : [];
+                                setActModal({ open: true, mode: "create", day, form: { is_utc: true, time_zone: defaultZone, time_date: last?.transit.arrivalDate || day.date, time: defTime, title: "", desc: "", type: "sight", linkId: "", activityIndex: fullDaysMap[day.id]?.activities?.length || day.activities?.length || 0, participantIds: defaultParticipants } });
                             }}
                             onDeleteActivityBtnClick={(day, act) => setDel({ open: true, type: "activity", key: `第 ${day.day_number} 天：${act.title}`, day, act })}
                             onDeleteDayBtnClick={(day) => setDel({ open: true, type: "day", key: `第 ${day.day_number} 天 ${day.title}`, day })}
-                            onEditActivityBtnClick={(day, act) => { setActivitySaveError(""); setActModal({ open: true, mode: "edit", day, form: toItineraryActivityForm(act, day) }); }}
+                            onEditActivityBtnClick={(day, act) => { setActivitySaveError(""); const fullDay = fullDaysMap[day.id] || day; const rawAct = fullDay.activities?.find((a) => a.activityIndex === act.activityIndex) || act; const myOverride = effectiveMemberFilter !== "all" ? rawAct.transitByUser?.[effectiveMemberFilter] : undefined; const initialTargets = myOverride && rawAct.transitByUser ? Object.entries(rawAct.transitByUser).filter(([, ov]) => ov.transitMode === myOverride.transitMode && ov.transitDuration === myOverride.transitDuration).map(([uid]) => uid) : []; setActModal({ open: true, mode: "edit", day, form: toItineraryActivityForm(act, day), transitTargetIds: initialTargets }); }}
                             onEditDayBtnClick={(day) => setDayModal({ open: true, mode: "edit", form: { ...day } })}
                             onOptimizeRouteBtnClick={(day) => { setSelectedDayFilter(day.id); setOptimizeDay(day); }}
                             onOpenMapBtnClick={(day) => { setSelectedDayFilter(day.id); setShowMobileMap(true); }}
@@ -318,7 +433,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                     </div>
                     {Array.isArray(itinerarys) && (
                         <div className="p-2 border-b border-border/60 bg-muted/30">
-                            <ItineraryDayTabBar days={itinerarys} selectedDayId={selectedDayFilter} onSelectDay={setSelectedDayFilter} dayPlaceCounts={dayPlaceCounts} totalPlacesCount={Object.values(dayPlaceCounts).reduce((sum, count) => sum + count, 0)} theme={tripData?.theme_config} />
+                            <ItineraryDayTabBar days={filteredItineraries || itinerarys} selectedDayId={selectedDayFilter} onSelectDay={setSelectedDayFilter} dayPlaceCounts={dayPlaceCounts} totalPlacesCount={Object.values(dayPlaceCounts).reduce((sum, count) => sum + count, 0)} theme={tripData?.theme_config} />
                         </div>
                     )}
                     <div className="flex-1 w-full relative">
@@ -329,10 +444,10 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
 
             <Suspense fallback={<div role="status" className="fixed bottom-24 left-4 z-[70] glass-panel p-3 rounded-xl">載入中…</div>}>
             {dayModal.open && <ItineraryDayModal errorMessage={daySaveError} formData={dayModal.form} mode={dayModal.mode} theme={tripData?.theme_config ?? null} onCloseBtnClick={() => setDayModal((p) => ({ ...p, open: false }))} onFormInputChange={(e) => setDayModal((p) => ({ ...p, form: { ...p.form, [e.target.name]: e.target.value, ...(e.target.name === "date" ? { weekday: moment(e.target.value).format("ddd") } : {}) } }))} onFormSubmit={handleDaySubmit} />}
-            {actModal.open && <ItineraryActivityModal localTimeZone={tripLocalZone} homeTimeZone={tripHomeZone} onTimeSettingsChange={patch => setActModal(p => ({ ...p, form: { ...p.form, ...patch } }))} errorMessage={activitySaveError} formData={actModal.form} itinerary={actModal.day!} itineraryCategory={ITINERARY_CATEGORIES} mode={actModal.mode} theme={tripData?.theme_config ?? null} onCloseBtnClick={() => setActModal((p) => ({ ...p, open: false }))} onFormInputChange={(e) => { const { name, value, type } = e.target; const checked = (e.target as HTMLInputElement).checked; if (name.startsWith("transitDetails.")) { const f = name.replace("transitDetails.", ""); setActModal((p) => ({ ...p, form: { ...p.form, transitDetails: { ...(p.form.transitDetails || {}), [f]: type === "checkbox" ? checked : value } } })); } else { setActModal((p) => ({ ...p, form: { ...p.form, [name]: value } })); } }} onFormSubmit={handleActSubmit} />}
+            {actModal.open && <ItineraryActivityModal localTimeZone={tripLocalZone} homeTimeZone={tripHomeZone} memberOptions={memberOptions} onParticipantIdsChange={(participantIds) => setActModal(p => ({ ...p, form: { ...p.form, participantIds } }))} transitTargetIds={actModal.transitTargetIds || []} onTransitTargetIdsChange={(transitTargetIds) => setActModal(p => ({ ...p, transitTargetIds }))} onTimeSettingsChange={patch => setActModal(p => ({ ...p, form: { ...p.form, ...patch } }))} errorMessage={activitySaveError} formData={actModal.form} itinerary={actModal.day!} itineraryCategory={ITINERARY_CATEGORIES} mode={actModal.mode} theme={tripData?.theme_config ?? null} onCloseBtnClick={() => setActModal((p) => ({ ...p, open: false }))} onFormInputChange={(e) => { const { name, value, type } = e.target; const checked = (e.target as HTMLInputElement).checked; if (name.startsWith("transitDetails.")) { const f = name.replace("transitDetails.", ""); setActModal((p) => ({ ...p, form: { ...p.form, transitDetails: { ...(p.form.transitDetails || {}), [f]: type === "checkbox" ? checked : value } } })); } else { setActModal((p) => ({ ...p, form: { ...p.form, [name]: value } })); } }} onFormSubmit={handleActSubmit} />}
             {del.open && <DeleteModal deleteKey={del.key} onCloseClick={() => setDel({ open: false, type: "", key: "" })} onConfirmClick={handleConfirmDelete} />}
             {preview.open && (preview.place || preview.activity) && <PreviewPlaceModal place={preview.place} activity={preview.activity} theme={tripData?.theme_config ?? null} onCloseBtnClick={() => setPreview({ open: false })} />}
-            {optimizeDay && <OptimizeRouteModal itineraryDay={optimizeDay} placesMap={new Map(Object.values(linkedPlacesMap).map((p) => [p.id, p]))} theme={tripData?.theme_config} onClose={() => setOptimizeDay(null)} onApplyOptimizedOrder={async (d, acts) => { await updateDay.mutateAsync({ ...d, activities: acts }); }} />}
+            {optimizeDay && <OptimizeRouteModal itineraryDay={optimizeDay} placesMap={new Map(Object.values(linkedPlacesMap).map((p) => [p.id, p]))} theme={tripData?.theme_config} onClose={() => setOptimizeDay(null)} onApplyOptimizedOrder={async (d, acts) => { const fullDay = fullDaysMap[d.id] || d; const merged = mergeReorderedActivities(fullDay.activities || [], acts, effectiveMemberFilter, fullDay); await updateDay.mutateAsync({ ...fullDay, activities: merged }); }} />}
             </Suspense>
         </div>
     );

@@ -16,7 +16,7 @@ export const useTripInvitationMutations = () => {
     });
 
     const cancelInvitation = useMutation({
-        mutationFn: async ({ invitationId, tripId }: { invitationId: string; tripId: string }) => {
+        mutationFn: async ({ invitationId }: { invitationId: string; tripId: string }) => {
             await tripInvitationRepo.deleteInvitation(invitationId);
         },
         onSuccess: (_data, variables) => {
@@ -44,8 +44,10 @@ export const useTripInvitationMutations = () => {
         },
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["my_trip_invitations"] });
+            qc.invalidateQueries({ queryKey: ["trip_invitations"] });
             qc.invalidateQueries({ queryKey: ["trips"] });
             qc.invalidateQueries({ queryKey: ["trip_members"] });
+            qc.invalidateQueries({ queryKey: ["trips_members_batch"] });
         },
     });
 
@@ -55,6 +57,7 @@ export const useTripInvitationMutations = () => {
         },
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ["my_trip_invitations"] });
+            qc.invalidateQueries({ queryKey: ["trip_invitations"] });
         },
     });
 

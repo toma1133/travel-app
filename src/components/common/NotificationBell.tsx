@@ -172,7 +172,7 @@ const NotificationBell = () => {
                                                 </div>
                                                 <div className="min-w-0 flex-1">
                                                     <h5 className="font-bold text-sm text-foreground truncate">
-                                                        {inv.trips?.title || "未命名行程"}
+                                                        {inv.trip_title || inv.trips?.title || "未命名行程"}
                                                     </h5>
                                                     <p className="text-xs text-muted-foreground mt-0.5">
                                                         來自 <span className="font-medium text-foreground">{inv.inviter?.username || inv.inviter?.email || "同伴"}</span> 的邀請

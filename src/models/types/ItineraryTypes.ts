@@ -32,6 +32,12 @@ export type TransitDetails = {
     gate?: string; // 登機門/航廈 (例如 "T1 B5登機門")
 };
 
+export type ActivityTransitOverride = {
+    transitMode?: string;
+    transitDuration?: string;
+    transitDetails?: TransitDetails;
+};
+
 export type ItineraryActivity = {
     /** Undefined inherits the day's legacy/UTC mode for backwards compatibility. */
     is_utc?: boolean;
@@ -52,7 +58,13 @@ export type ItineraryActivity = {
     transitDetails?: TransitDetails; // 交通詳細備註
     isFixed?: boolean; // 是否釘選固定此景點動線位置 (不參與自動排程移動)
     fixedReason?: "hotel" | "reservation" | "manual"; // 固定原因 (飯店放行李/特定預約/手動鎖定)
+    /** Empty or undefined = shared by all trip members (default). Non-empty = only visible to these user IDs when splitting up. */
+    participantIds?: string[];
+    /** Per-user outgoing transit overrides when a shared activity splits into different next stops. */
+    transitByUser?: Record<string, ActivityTransitOverride>;
 };
+
+
 
 /** 相容舊程式碼拼寫 (相容別名) */
 export type ItineraryActivitiy = ItineraryActivity;

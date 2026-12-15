@@ -7,13 +7,22 @@ import {
 
 const useTripMemberMutations = () => {
     const qc = useQueryClient();
+
+    const invalidateMemberQueries = (memberId?: string) => {
+        if (memberId) {
+            qc.invalidateQueries({ queryKey: ["trip_member", memberId] });
+        }
+        qc.invalidateQueries({ queryKey: ["trip_members"] });
+        qc.invalidateQueries({ queryKey: ["trips_members_batch"] });
+        qc.invalidateQueries({ queryKey: ["trips"] });
+    };
+
     const insert = useMutation({
         mutationKey: ["trip_members", "insert"],
         mutationFn: (payload: TripMemberRowInsert) =>
             tripMemberRepo.insert(payload),
         onSuccess: (data) => {
-            qc.invalidateQueries({ queryKey: ["trip_member", data?.id] });
-            qc.invalidateQueries({ queryKey: ["trip_members"] });
+            invalidateMemberQueries(data?.id);
         },
     });
     const update = useMutation({
@@ -21,8 +30,7 @@ const useTripMemberMutations = () => {
         mutationFn: (payload: TripMemberRowUpdate) =>
             tripMemberRepo.update(payload),
         onSuccess: (data) => {
-            qc.invalidateQueries({ queryKey: ["trip_member", data?.id] });
-            qc.invalidateQueries({ queryKey: ["trip_members"] });
+            invalidateMemberQueries(data?.id);
         },
     });
     const upsert = useMutation({
@@ -30,16 +38,14 @@ const useTripMemberMutations = () => {
         mutationFn: (payload: TripMemberRowInsert) =>
             tripMemberRepo.upsert(payload),
         onSuccess: (data) => {
-            qc.invalidateQueries({ queryKey: ["trip_member", data?.id] });
-            qc.invalidateQueries({ queryKey: ["trip_members"] });
+            invalidateMemberQueries(data?.id);
         },
     });
     const remove = useMutation({
         mutationKey: ["trip_members", "remove"],
         mutationFn: (id: string) => tripMemberRepo.delete(id),
         onSuccess: (_, id) => {
-            qc.invalidateQueries({ queryKey: ["trip_member", id] });
-            qc.invalidateQueries({ queryKey: ["trip_members"] });
+            invalidateMemberQueries(id);
         },
     });
     const anyPending =

@@ -3,6 +3,7 @@ import moment from "moment";
 import { scrollToItineraryDay, updateItineraryScrollSpace } from "../../utils/ItineraryScrollUtil";
 import ItineraryItem from "./ItineraryItem";
 import type {
+
     ItineraryActivitiy,
     ItineraryVM,
 } from "../../models/types/ItineraryTypes";
@@ -17,6 +18,10 @@ type ItineraryListProps = {
     pcSelectedDayId?: string;
     itineraryPlacesMap?: Record<string, PlaceVM[]>;
     placeMap?: Record<string, PlaceVM>;
+    memberNameMap?: Record<string, string>;
+
+
+    onReorderActivities?: (itineraryDay: ItineraryVM, oldIndex: number, newIndex: number) => void;
     scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
     theme: TripThemeConf | null;
     onAddActivityBtnClick: (itineraryDay: ItineraryVM) => void;
@@ -45,6 +50,10 @@ const ItineraryList = ({
     pcSelectedDayId,
     itineraryPlacesMap,
     placeMap,
+    memberNameMap,
+
+
+    onReorderActivities,
     scrollContainerRef,
     theme,
     onAddActivityBtnClick,
@@ -187,6 +196,10 @@ const ItineraryList = ({
                             isPrinting={isPrinting}
                             dayPlaceIndexOffset={dayOffsets[itinerary.id] || 0}
                             placeMap={placeMap}
+                            memberNameMap={memberNameMap}
+
+
+                            onReorderActivities={onReorderActivities}
                             onExpandedBtnToggle={() => handleExpandedBtnClick(itinerary)}
                             onAddActivityBtnClick={onAddActivityBtnClick}
                             onDeleteActivityBtnClick={onDeleteActivityBtnClick}

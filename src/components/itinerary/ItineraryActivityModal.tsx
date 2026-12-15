@@ -33,6 +33,8 @@ import {
     Compass,
     Sliders,
     Building2,
+    Users,
+    User,
 } from "lucide-react";
 import type {
     ItineraryActivitiy,
@@ -54,6 +56,7 @@ import { RoutingService } from "../../services/api/RoutingService";
 import { parseDurationToMinutes, addMinutesToTime, compareItineraryActivities } from "../../utils/ItineraryTimeUtil";
 import { getBusinessStatus, getScheduledMoment } from "../../utils/OpeningHoursUtil";
 import { hapticFeedback } from "../../utils/HapticUtil";
+import type { MemberOption } from "../../utils/ItineraryParticipantUtil";
 
 const QUICK_DURATIONS = ["30分鐘", "1小時", "1.5小時", "2小時", "3小時", "半天"];
 
@@ -64,6 +67,10 @@ type ItineraryActivityModalProps = {
     mode: string;
     errorMessage?: string;
     onTimeSettingsChange: (patch: Partial<ItineraryActivitiy>) => void;
+    memberOptions?: MemberOption[];
+    onParticipantIdsChange?: (participantIds: string[]) => void;
+    transitTargetIds?: string[];
+    onTransitTargetIdsChange?: (ids: string[]) => void;
     theme: TripThemeConf | null;
     localTimeZone?: string | null;
     homeTimeZone?: string | null;
@@ -78,6 +85,10 @@ const ItineraryActivityModal = ({
     formData,
     errorMessage,
     onTimeSettingsChange,
+    memberOptions = [],
+    onParticipantIdsChange,
+    transitTargetIds = [],
+    onTransitTargetIdsChange,
     itinerary,
     mode,
     theme,
@@ -795,6 +806,71 @@ const ItineraryActivityModal = ({
                         </div>
                     </div>
 
+                    {/* Section: 參與成員 (共用行程 / 分開行動) */}
+                    {memberOptions.length > 0 && onParticipantIdsChange && (
+                        <div className="space-y-1.5">
+                            <div className="flex items-center justify-between px-1">
+                                <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
+                                    <Users size={12} className="text-indigo-500" />
+                                    <span>參與成員（共用 / 分開行動）</span>
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">
+                                    {!formData.participantIds || formData.participantIds.length === 0
+                                        ? "預設全員共用"
+                                        : `已選 ${formData.participantIds.length} 位`}
+                                </span>
+                            </div>
+                            <div className="bg-card border border-border/80 rounded-2xl p-3 space-y-2 shadow-2xs">
+                                <div className="flex flex-wrap gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => onParticipantIdsChange([])}
+                                        className={`px-3 py-1 rounded-full text-xs font-semibold transition-all border cursor-pointer flex items-center gap-1 ${
+                                            !formData.participantIds || formData.participantIds.length === 0
+                                                ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                                                : "bg-muted/40 text-muted-foreground border-border/60 hover:bg-muted/70"
+                                        }`}
+                                    >
+                                        <Users size={11} />
+                                        <span>全員共用 (預設)</span>
+                                    </button>
+                                    {memberOptions.map((m) => {
+                                        const selected = formData.participantIds?.includes(m.userId) ?? false;
+                                        return (
+                                            <button
+                                                key={m.userId}
+                                                type="button"
+                                                onClick={() => {
+                                                    const current = formData.participantIds || [];
+                                                    const next = selected
+                                                        ? current.filter((id) => id !== m.userId)
+                                                        : [...current, m.userId];
+                                                    onParticipantIdsChange(next);
+                                                }}
+                                                className={`px-3 py-1 rounded-full text-xs font-semibold transition-all border cursor-pointer flex items-center gap-1 ${
+                                                    selected
+                                                        ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                                                        : "bg-muted/40 text-foreground border-border/60 hover:bg-muted/70"
+                                                }`}
+                                            >
+                                                {selected ? <Check size={11} /> : <User size={11} className="opacity-70" />}
+                                                <span>
+                                                    {m.name}
+                                                    {m.isMe ? " (我)" : ""}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {!formData.participantIds || formData.participantIds.length === 0
+                                        ? "所有登入此旅程的旅伴都會看到此行程。"
+                                        : "分開行動模式：僅所選成員的行程表與路線會顯示此活動。"}
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
                     {/* Section: 前往下一站的交通 (Transit & Navigation) */}
                     <div className="space-y-1.5">
                         <div className="flex items-center justify-between px-1">
@@ -844,6 +920,63 @@ const ItineraryActivityModal = ({
                                     <Info size={13} className="shrink-0 mt-0.5" />
                                 )}
                                 <span className="leading-tight">{routingMessage.text}</span>
+                            </div>
+                        )}
+
+                        {/* 分開移動：此段離站交通適用對象（可多選） */}
+                        {memberOptions.length > 1 && onTransitTargetIdsChange && (!formData.participantIds || formData.participantIds.length !== 1) && (
+                            <div className="p-2.5 rounded-xl bg-indigo-500/8 border border-indigo-500/20 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1">
+                                        <Users size={11} />
+                                        <span>此段交通適用對象（離開此站後分開移動時可選）</span>
+                                    </span>
+                                    <span className="text-[10px] text-muted-foreground">
+                                        {transitTargetIds.length === 0 ? "全員共用" : `已選 ${transitTargetIds.length} 位`}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => onTransitTargetIdsChange([])}
+                                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all border cursor-pointer flex items-center gap-1 ${
+                                            transitTargetIds.length === 0
+                                                ? "bg-primary text-primary-foreground border-primary shadow-2xs"
+                                                : "bg-background/80 text-muted-foreground border-border/60 hover:bg-muted"
+                                        }`}
+                                    >
+                                        <Users size={10} />
+                                        <span>全員共用 (預設)</span>
+                                    </button>
+                                    {memberOptions
+                                        .filter((m) => !formData.participantIds?.length || formData.participantIds.includes(m.userId))
+                                        .map((m) => {
+                                            const selected = transitTargetIds.includes(m.userId);
+                                            return (
+                                                <button
+                                                    key={m.userId}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const next = selected
+                                                            ? transitTargetIds.filter((id) => id !== m.userId)
+                                                            : [...transitTargetIds, m.userId];
+                                                        onTransitTargetIdsChange(next);
+                                                    }}
+                                                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all border cursor-pointer flex items-center gap-1 ${
+                                                        selected
+                                                            ? "bg-indigo-600 text-white border-indigo-600 shadow-2xs"
+                                                            : "bg-background/80 text-foreground border-border/60 hover:bg-muted"
+                                                    }`}
+                                                >
+                                                    {selected ? <Check size={10} /> : <User size={10} className="opacity-70" />}
+                                                    <span>
+                                                        {m.name}
+                                                        {m.isMe ? " (我)" : ""}
+                                                    </span>
+                                                </button>
+                                            );
+                                        })}
+                                </div>
                             </div>
                         )}
 

@@ -311,3 +311,154 @@ export function computeDayTimelineSchedule(
         };
     });
 }
+
+
+function applyActivityStartMs(
+    activity: ItineraryActivitiy,
+    startMs: number,
+    day: TimelineContext = {},
+): ItineraryActivitiy {
+    if (!Number.isFinite(startMs)) return activity;
+    const isUtc = activity.is_utc ?? day.is_utc ?? !!activity.time_utc;
+    const zone = activity.display_time_zone || activity.time_zone || day.time_zone || getBrowserTimeZone();
+    if (isUtc) {
+        const utcIso = new Date(startMs).toISOString();
+        const local = utcToLocal(utcIso, zone);
+        return {
+            ...activity,
+            is_utc: true,
+            time: local.time,
+            time_date: local.date,
+            time_utc: utcIso,
+        };
+    }
+    const local = new Date(startMs);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const dateStr = `${local.getFullYear()}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`;
+    const timeStr = `${pad(local.getHours())}:${pad(local.getMinutes())}`;
+    return {
+        ...activity,
+        time: timeStr,
+        ...(activity.time_date ? { time_date: dateStr } : {}),
+    };
+}
+
+/**
+ * Reorders activities after drag-and-drop and automatically recalculates or swaps times.
+ * - "cascade": Anchors at the first activity's start time and cascades stay + transit durations
+ *   (respecting pinned `isFixed` stops when their original time is later).
+ * - "swap": Assigns the original chronological time slots to the newly ordered activities.
+ */
+/**
+ * Rounds a timestamp in ms up (ceil) to the nearest 10-minute boundary.
+ * E.g. 10:40 -> 10:40, 10:41~10:49 -> 10:50.
+ */
+export function ceilMsToTenMinutes(ms: number): number {
+    if (!Number.isFinite(ms)) return ms;
+    const totalMinutes = Math.floor(ms / 60000);
+    return Math.ceil(totalMinutes / 10) * 10 * 60000;
+}
+
+export function reorderActivitiesWithTime(
+    activities: ItineraryActivitiy[],
+    oldIndex: number,
+    newIndex: number,
+    day: TimelineContext = {},
+
+): ItineraryActivitiy[] {
+    if (
+        !Array.isArray(activities) ||
+        oldIndex === newIndex ||
+        oldIndex < 0 ||
+        newIndex < 0 ||
+        oldIndex >= activities.length ||
+        newIndex >= activities.length
+    ) {
+        return activities;
+    }
+
+    const reordered = [...activities];
+    const [moved] = reordered.splice(oldIndex, 1);
+    reordered.splice(newIndex, 0, moved);
+
+    // Cascade mode
+    const firstMs = getActivityStartMs(activities[0], day);
+    let cursorMs = Number.isFinite(firstMs) ? firstMs : Date.parse(`${day.date || "2000-01-01"}T09:00`);
+
+    return reordered.map((act, idx) => {
+        const origMs = getActivityStartMs(act, day);
+        if (idx > 0 && act.isFixed && Number.isFinite(origMs) && origMs > cursorMs) {
+            cursorMs = origMs;
+        }
+        const updated = applyActivityStartMs(act, cursorMs, day);
+        const stayMins = parseDurationToMinutes(act.duration) ?? 0;
+        const transitMins = parseDurationToMinutes(act.transitDuration) ?? 0;
+        const deltaMins = stayMins + transitMins;
+        if (deltaMins > 0) {
+            cursorMs = ceilMsToTenMinutes(cursorMs + deltaMins * 60000);
+        }
+        return updated;
+    });
+}
+
+/**
+ * Schedules an ordered list of activities starting from `startTimeStr` ("HH:mm"),
+ * advancing by each activity's stay duration + transit duration and rounding up
+ * each subsequent arrival time to the nearest 10 minutes.
+ */
+export function cascadeScheduleFromStartTime(
+    activities: ItineraryActivitiy[],
+    startTimeStr: string,
+    day: TimelineContext = {},
+): { activities: ItineraryActivitiy[]; endAtMs: number; endTimeStr: string } {
+    if (!Array.isArray(activities) || activities.length === 0) {
+        return { activities: [], endAtMs: NaN, endTimeStr: "" };
+    }
+
+    const first = activities[0];
+    const date = first.time_date || day.date || "2000-01-01";
+    const isUtc = first.is_utc ?? day.is_utc ?? !!first.time_utc;
+    const zone = first.display_time_zone || first.time_zone || day.time_zone || getBrowserTimeZone();
+    const safeStart = /^\d{2}:\d{2}$/.test(startTimeStr) ? startTimeStr : "09:00";
+
+    let cursorMs = NaN;
+    if (isUtc) {
+        try {
+            cursorMs = Date.parse(localToUtc(date, safeStart, zone));
+        } catch {
+            cursorMs = NaN;
+        }
+    }
+    if (!Number.isFinite(cursorMs)) {
+        cursorMs = Date.parse(`${date}T${safeStart}`);
+    }
+
+    let lastEndMs = cursorMs;
+    const scheduled = activities.map((act) => {
+        const updated = applyActivityStartMs(act, cursorMs, day);
+        const stayMins = parseDurationToMinutes(act.duration) ?? 0;
+        const transitMins = parseDurationToMinutes(act.transitDuration) ?? 0;
+        lastEndMs = cursorMs + stayMins * 60000;
+        const deltaMins = stayMins + transitMins;
+        if (deltaMins > 0) {
+            cursorMs = ceilMsToTenMinutes(cursorMs + deltaMins * 60000);
+        }
+        return updated;
+    });
+
+    const last = scheduled[scheduled.length - 1];
+    const lastZone = last.display_time_zone || last.time_zone || day.time_zone || getBrowserTimeZone();
+    const lastIsUtc = last.is_utc ?? day.is_utc ?? !!last.time_utc;
+    let endTimeStr = "";
+    if (Number.isFinite(lastEndMs)) {
+        if (lastIsUtc) {
+            endTimeStr = utcToLocal(new Date(lastEndMs).toISOString(), lastZone).time;
+        } else {
+            const d = new Date(lastEndMs);
+            const pad = (n: number) => String(n).padStart(2, "0");
+            endTimeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        }
+    }
+
+    return { activities: scheduled, endAtMs: lastEndMs, endTimeStr };
+}

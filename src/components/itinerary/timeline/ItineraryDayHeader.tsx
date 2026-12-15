@@ -5,6 +5,8 @@ import {
     Trash2,
     Sparkles,
     ChevronDown,
+
+
     Map as MapIcon,
 } from "lucide-react";
 import type { ItineraryVM } from "../../../models/types/ItineraryTypes";
@@ -25,6 +27,8 @@ type ItineraryDayHeaderProps = {
     onEditDay?: (itinerary: ItineraryVM) => void;
     onDeleteDay?: (itinerary: ItineraryVM) => void;
     onAddActivity?: (itinerary: ItineraryVM) => void;
+
+
 };
 
 export const ItineraryDayHeader: React.FC<ItineraryDayHeaderProps> = ({
@@ -40,6 +44,8 @@ export const ItineraryDayHeader: React.FC<ItineraryDayHeaderProps> = ({
     onEditDay,
     onDeleteDay,
     onAddActivity,
+
+
 }) => {
     const accentColor = theme?.accent || "bg-rose-600";
 
@@ -183,10 +189,10 @@ export const ItineraryDayHeader: React.FC<ItineraryDayHeaderProps> = ({
                                 onOptimizeRoute(itinerary);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold transition-all cursor-pointer shadow-2xs active:scale-95 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30"
-                            title="最佳化當日動線"
+                            title="最佳化當日行程與動線"
                         >
                             <Sparkles size={11} className="text-amber-500" />
-                            <span className="hidden sm:inline">動線最佳化</span>
+                            <span className="hidden sm:inline">最佳化</span>
                         </button>
                     )}
 
@@ -252,6 +258,8 @@ export const ItineraryDayHeader: React.FC<ItineraryDayHeaderProps> = ({
                             </button>
                         )}
                     </div>
+
+
 
                     {onAddActivity && (
                         <button

@@ -17,6 +17,9 @@ import {
     PinOff,
     Lock,
     Bed,
+    Zap,
+    CalendarClock,
+    Loader2,
 } from "lucide-react";
 import {
     RoutingService,
@@ -32,6 +35,12 @@ import type {
 import type { PlaceVM } from "../../models/types/PlaceTypes";
 import type { TripThemeConf } from "../../models/types/TripTypes";
 import { hapticFeedback } from "../../utils/HapticUtil";
+import {
+    cascadeScheduleFromStartTime,
+    formatMinutesToDuration,
+    timeToMinutes,
+} from "../../utils/ItineraryTimeUtil";
+import { TRANSIT_MODES } from "../../constants/Categories";
 
 type ActivityWithLocation = {
     activity: ItineraryActivitiy;
@@ -76,6 +85,15 @@ const OptimizeRouteModal = ({
     onClose,
     onApplyOptimizedOrder,
 }: OptimizeRouteModalProps) => {
+    const [activeTab, setActiveTab] = useState<"route" | "schedule">("schedule");
+    const [startTime, setStartTime] = useState<string>(
+        () => itineraryDay.activities?.[0]?.time || "09:00"
+    );
+    const [endTime, setEndTime] = useState<string>("");
+    const [fallbackTransitMode, setFallbackTransitMode] = useState<string>("car");
+    const [isAutoScheduling, setIsAutoScheduling] = useState<boolean>(false);
+    const [scheduledActivities, setScheduledActivities] = useState<ItineraryActivitiy[] | null>(null);
+
     const [mode, setMode] = useState<RouteMode>("driving");
     const [fixStart, setFixStart] = useState<boolean>(true);
     const [fixEnd, setFixEnd] = useState<boolean>(false);
@@ -249,9 +267,77 @@ const OptimizeRouteModal = ({
         }
     };
 
+    const mapTransitModeToRouteMode = (transitMode?: string): RouteMode => {
+        switch (transitMode) {
+            case "walk":
+                return "walking";
+            case "bike":
+            case "cycling":
+                return "cycling";
+            case "motorcycle":
+                return "motorcycle";
+            case "flight":
+                return "direct";
+            default:
+                return "driving";
+        }
+    };
+
+    const handleOneClickSchedule = async () => {
+        const list = itineraryDay.activities || [];
+        if (list.length === 0) return;
+        setIsAutoScheduling(true);
+        hapticFeedback.light();
+        try {
+            const updatedList: ItineraryActivitiy[] = list.map((act) => ({ ...act }));
+            for (let i = 0; i < updatedList.length - 1; i++) {
+                const curr = updatedList[i];
+                const next = updatedList[i + 1];
+                const effectiveMode =
+                    curr.transitMode && curr.transitMode !== "none"
+                        ? curr.transitMode
+                        : fallbackTransitMode;
+                curr.transitMode = effectiveMode;
+
+                const p1 = curr.linkId ? placesMap.get(curr.linkId) : undefined;
+                const p2 = next.linkId ? placesMap.get(next.linkId) : undefined;
+                if (
+                    p1 &&
+                    p2 &&
+                    typeof p1.lat === "number" &&
+                    typeof p1.lng === "number" &&
+                    typeof p2.lat === "number" &&
+                    typeof p2.lng === "number"
+                ) {
+                    const routeRes = await RoutingService.getRoute(
+                        { lat: p1.lat, lng: p1.lng },
+                        { lat: p2.lat, lng: p2.lng },
+                        mapTransitModeToRouteMode(effectiveMode)
+                    );
+                    if (routeRes && routeRes.durationMinutes > 0) {
+                        curr.transitDuration = formatMinutesToDuration(routeRes.durationMinutes);
+                    }
+                }
+            }
+            setScheduledActivities(updatedList);
+            hapticFeedback.success();
+        } finally {
+            setIsAutoScheduling(false);
+        }
+    };
+
+    const liveScheduledPreview = useMemo(() => {
+        if (!scheduledActivities) return null;
+        return cascadeScheduleFromStartTime(scheduledActivities, startTime, itineraryDay);
+    }, [scheduledActivities, startTime, itineraryDay]);
+
     const handleApply = () => {
         hapticFeedback.success();
-        onApplyOptimizedOrder(itineraryDay, reorderedActivities);
+        if (activeTab === "schedule" && liveScheduledPreview) {
+            onApplyOptimizedOrder(itineraryDay, liveScheduledPreview.activities);
+        } else {
+            onApplyOptimizedOrder(itineraryDay, reorderedActivities);
+        }
         onClose();
     };
 
@@ -301,29 +387,61 @@ const OptimizeRouteModal = ({
                     <div className="text-center min-w-0">
                         <div className="flex items-center justify-center gap-1.5">
                             <span className="font-black text-sm text-foreground tracking-tight">
-                                當日動線最佳化
+                                最佳化
                             </span>
                             <span className="text-[10px] px-2 py-0.2 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-400 font-mono font-bold">
                                 DAY {itineraryDay.day_number}
                             </span>
                         </div>
                         <p className="text-[10px] text-muted-foreground hidden sm:block">
-                            透過 OSRM 路網與 TSP 演算法消除折返跑，自動計算最短路徑
+                            {activeTab === "route"
+                                ? "透過 OSRM 路網與 TSP 演算法消除折返跑，自動計算最短路徑"
+                                : "依目前景點順序與停留時間，一鍵取得車程並自動排出整日時間表"}
                         </p>
                     </div>
 
                     <button
                         type="button"
-                        disabled={locActivities.length < 2 || isOptimizing}
+                        disabled={activeTab === "route" ? (locActivities.length < 2 || isOptimizing) : (!liveScheduledPreview || isAutoScheduling)}
                         onClick={handleApply}
                         className="text-xs font-bold bg-blue-500 hover:bg-blue-600 text-white px-3.5 py-1.5 rounded-full transition-all shadow-xs cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
                     >
-                        套用順序
+                        {activeTab === "route" ? "套用順序" : "套用排程"}
                     </button>
                 </div>
 
                 {/* 內容區塊 */}
                 <div className="p-3.5 sm:p-5 overflow-y-auto no-scrollbar space-y-4 flex-1">
+                    {/* 模式切換頁籤 */}
+                    <div className="grid grid-cols-2 gap-1.5 p-1 bg-muted/50 rounded-2xl border border-border/60">
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab("schedule")}
+                            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                activeTab === "schedule"
+                                    ? "bg-card text-foreground shadow-xs border border-border/50"
+                                    : "text-muted-foreground hover:text-foreground"
+                            }`}
+                        >
+                            <CalendarClock size={13} className="text-blue-500" />
+                            <span>一鍵自動排程</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveTab("route")}
+                            className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                activeTab === "route"
+                                    ? "bg-card text-foreground shadow-xs border border-border/50"
+                                    : "text-muted-foreground hover:text-foreground"
+                            }`}
+                        >
+                            <Sparkles size={13} className="text-amber-500" />
+                            <span>動線最佳化</span>
+                        </button>
+                    </div>
+
+                    {activeTab === "route" ? (
+                        <>
                     {/* 條件設定控制列 */}
                     <div className="bg-muted/40 p-3 sm:p-4 rounded-2xl border border-border/60 space-y-3">
                         <div className="space-y-3">
@@ -612,6 +730,150 @@ const OptimizeRouteModal = ({
                                     );
                                 })}
                             </div>
+                        </div>
+                    )}
+                        </>
+                    ) : (
+                        <div className="space-y-4">
+                            {/* 起終點時間與預設交通方式 */}
+                            <div className="bg-muted/40 p-3.5 sm:p-4 rounded-2xl border border-border/60 space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div>
+                                        <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
+                                            起點出發時間
+                                        </label>
+                                        <input
+                                            type="time"
+                                            value={startTime}
+                                            onChange={(e) => setStartTime(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl bg-background border border-border text-sm font-mono font-bold text-foreground outline-none focus:border-primary"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
+                                            目標終點時間（選填）
+                                        </label>
+                                        <input
+                                            type="time"
+                                            value={endTime}
+                                            onChange={(e) => setEndTime(e.target.value)}
+                                            className="w-full px-3 py-2 rounded-xl bg-background border border-border text-sm font-mono font-bold text-foreground outline-none focus:border-primary"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="text-[11px] font-bold text-muted-foreground uppercase block mb-1">
+                                        預設移動方式（若活動未設定交通方式時套用）
+                                    </label>
+                                    <select
+                                        value={fallbackTransitMode}
+                                        onChange={(e) => setFallbackTransitMode(e.target.value)}
+                                        className="w-full px-3 py-2 rounded-xl bg-background border border-border text-xs font-bold text-foreground outline-none focus:border-primary cursor-pointer"
+                                    >
+                                        {TRANSIT_MODES.filter((m) => m.id !== "none").map((m) => (
+                                            <option key={m.id} value={m.id}>
+                                                {m.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <p className="text-[11px] text-muted-foreground mt-1.5">
+                                        系統將依目前排好的景點順序，優先使用各活動預先設定的交通方式取得兩點車程，並以 10 分鐘為單位進位排出整日時間表。
+                                    </p>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={handleOneClickSchedule}
+                                    disabled={isAutoScheduling || !itineraryDay.activities?.length}
+                                    className="w-full py-2.5 px-4 rounded-xl bg-blue-500 hover:bg-blue-600 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer active:scale-[0.99] disabled:opacity-50"
+                                >
+                                    {isAutoScheduling ? (
+                                        <>
+                                            <Loader2 size={15} className="animate-spin" />
+                                            <span>正在取得各段車程並排程中...</span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Zap size={15} />
+                                            <span>一鍵取得車程並試算整日行程</span>
+                                        </>
+                                    )}
+                                </button>
+                            </div>
+
+                            {/* 試算結果預覽 */}
+                            {liveScheduledPreview && (
+                                <div className="space-y-3">
+                                    {(() => {
+                                        const hasEndTarget = /^\d{2}:\d{2}$/.test(endTime);
+                                        const diffFromEnd =
+                                            hasEndTarget && liveScheduledPreview.endTimeStr
+                                                ? timeToMinutes(liveScheduledPreview.endTimeStr) - timeToMinutes(endTime)
+                                                : null;
+                                        const isOverEnd = diffFromEnd !== null && diffFromEnd > 0;
+                                        return (
+                                            <div
+                                                className={`p-3 rounded-2xl border flex items-center justify-between gap-2 text-xs ${
+                                                    isOverEnd
+                                                        ? "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200"
+                                                        : "bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-200"
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2 font-bold">
+                                                    <Clock size={14} className="shrink-0" />
+                                                    <span>預計結束時間：{liveScheduledPreview.endTimeStr || "--:--"}</span>
+                                                </div>
+                                                {diffFromEnd !== null && (
+                                                    <span className="font-mono font-bold text-[11px]">
+                                                        {isOverEnd
+                                                            ? `⚠️ 超出終點 ${diffFromEnd} 分鐘`
+                                                            : `✅ 符合終點（餘 ${Math.abs(diffFromEnd)} 分）`}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        );
+                                    })()}
+
+                                    <div className="space-y-2">
+                                        {liveScheduledPreview.activities.map((act, idx) => {
+                                            const modeLabel =
+                                                TRANSIT_MODES.find((m) => m.id === act.transitMode)?.label || act.transitMode;
+                                            const hasNext = idx < liveScheduledPreview.activities.length - 1;
+                                            return (
+                                                <div
+                                                    key={idx}
+                                                    className="p-2.5 sm:p-3 rounded-2xl bg-card border border-border/80 flex items-center justify-between gap-3"
+                                                >
+                                                    <div className="flex items-center gap-3 min-w-0">
+                                                        <span className="px-2.5 py-1 rounded-xl bg-blue-500/12 text-blue-600 dark:text-blue-400 font-mono font-black text-xs shrink-0">
+                                                            {act.time}
+                                                        </span>
+                                                        <div className="min-w-0">
+                                                            <h5 className="text-xs sm:text-sm font-bold text-foreground truncate">
+                                                                {act.title}
+                                                            </h5>
+                                                            <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5 flex-wrap">
+                                                                <span>
+                                                                    停留：{act.duration || "未設定"}
+                                                                </span>
+                                                                {hasNext && (
+                                                                    <>
+                                                                        <span>•</span>
+                                                                        <span className="text-blue-600 dark:text-blue-400 font-medium">
+                                                                            {modeLabel} {act.transitDuration || "無車程資訊"}
+                                                                        </span>
+                                                                    </>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

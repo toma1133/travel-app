@@ -7,7 +7,9 @@ import {
     Volume2,
     AlertTriangle,
     MapPin,
-    Pin,
+
+    GripVertical,
+    Users,
 } from "lucide-react";
 import type {
     ItineraryActivitiy,
@@ -38,6 +40,12 @@ type ActivityTimelineCardProps = {
     delayFromPrevMinutes?: number;
     prevArrivalTime?: string;
     currentPlaceIndex?: number | null;
+    memberNameMap?: Record<string, string>;
+    dragHandleProps?: {
+        attributes: Record<string, any>;
+        listeners?: Record<string, any>;
+        isDragging?: boolean;
+    };
     onViewClick: (linkId: string, activity?: ItineraryActivitiy) => void;
     onEditClick?: (itineraryDay: ItineraryVM, activity: ItineraryActivitiy) => void;
     onDeleteClick?: (itineraryDay: ItineraryVM, activity: ItineraryActivitiy) => void;
@@ -59,6 +67,8 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
     delayFromPrevMinutes = 0,
     prevArrivalTime,
     currentPlaceIndex,
+    memberNameMap,
+    dragHandleProps,
     onViewClick,
     onEditClick,
     onDeleteClick,
@@ -117,6 +127,40 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
         DEFAULT_CATEGORY_COLORS[activity.type] ||
         "#3b82f6";
 
+    const participantNames =
+        Array.isArray(activity.participantIds) && activity.participantIds.length > 0
+            ? activity.participantIds.map((id) => memberNameMap?.[id] || "成員")
+            : null;
+
+    const participantBadge = participantNames ? (
+        <span
+            className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-md ${
+                isPrinting
+                    ? "text-black border border-black/30"
+                    : "text-indigo-700 dark:text-indigo-300 bg-indigo-500/12 border border-indigo-500/25"
+            }`}
+            title={`分開行動：${participantNames.join("、")}`}
+        >
+            <Users size={9} className="shrink-0" />
+            <span className="truncate max-w-[110px]">{participantNames.join("、")}</span>
+        </span>
+    ) : null;
+
+    const dragHandle =
+        !isPrinting && isEditing && dragHandleProps ? (
+            <button
+                type="button"
+                {...dragHandleProps.attributes}
+                {...dragHandleProps.listeners}
+                onClick={(e) => e.stopPropagation()}
+                className="p-1 -ml-1 rounded-lg text-muted-foreground/50 hover:text-foreground hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-grab active:cursor-grabbing touch-none shrink-0"
+                title="拖曳調整順序"
+                aria-label="拖曳調整順序"
+            >
+                <GripVertical size={14} />
+            </button>
+        ) : null;
+
     return (
         <div
             className={`flex group/item items-start ${
@@ -171,7 +215,8 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
                         `}
                         title={!isPrinting ? "點擊查看地點詳細卡片" : undefined}
                     >
-                        <div className="flex items-center gap-2.5 sm:gap-3">
+                        <div className="flex items-center gap-2 sm:gap-2.5">
+                            {dragHandle}
                             {/* 縮圖 */}
                             <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 bg-muted/60 border border-black/5 dark:border-white/10 shadow-2xs">
                                 {linkedPlace.image_url ? (
@@ -228,19 +273,9 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
                                             )}
 
                                             {/* 動線固定站點標籤 */}
-                                            {activity.isFixed && (
-                                                <span
-                                                    className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-md ${
-                                                        isPrinting
-                                                            ? "text-black border border-black/30"
-                                                            : "text-amber-700 dark:text-amber-300 bg-amber-500/15 border border-amber-500/30"
-                                                    }`}
-                                                    title="動線固定站點（自動規劃時保持在此順序）"
-                                                >
-                                                    <Pin size={9} className={isPrinting ? "text-black" : "fill-amber-500 text-amber-600"} />
-                                                    <span>固定站</span>
-                                                </span>
-                                            )}
+            
+                                            {participantBadge}
+
                                         </div>
 
                                         {/* 外文原名 / 英文名副標 */}
@@ -384,26 +419,17 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
                     >
                         <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0 flex-1">
+                                {dragHandle}
                                 <h4 className={`font-bold text-xs sm:text-sm truncate transition-colors ${
                                     isPrinting
                                         ? "text-black"
                                         : "text-foreground group-hover/card:text-primary"
                                 }`}>
                                     {activity.title}
+
                                 </h4>
-                                {activity.isFixed && (
-                                    <span
-                                        className={`inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-md ${
-                                            isPrinting
-                                                ? "text-black border border-black/30"
-                                                : "text-amber-700 dark:text-amber-300 bg-amber-500/15 border border-amber-500/30"
-                                        }`}
-                                        title="動線固定站點（自動規劃時保持在此順序）"
-                                    >
-                                        <Pin size={9} className={isPrinting ? "text-black" : "fill-amber-500 text-amber-600"} />
-                                        <span>固定站</span>
-                                    </span>
-                                )}
+                                {participantBadge}
+
                                 {(hasStayDuration || activity.duration) && (
                                     <span
                                         className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full ${
