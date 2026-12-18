@@ -34,6 +34,13 @@ export const QUERY_KEYS = {
         detail: (itemId?: string) => ["shopping_item", itemId] as const,
     },
 
+    // Checklists (Packing List)
+    checklists: {
+        all: ["checklist_items"] as const,
+        list: (tripId?: string, userId?: string) =>
+            ["checklist_items", tripId, userId] as const,
+    },
+
     // Budget / Transactions
     budget: {
         all: ["budget_items"] as const,

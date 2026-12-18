@@ -12,10 +12,10 @@ type ExchangeRateSettingProps = {
     homeCurrency: string | undefined;
     localCurrency: string | undefined;
     exchangeRate: number | undefined;
-    localTimeZone?: string;
-    homeTimeZone?: string;
-    tripTitle?: string;
-    tripSubtitle?: string;
+    localTimeZone?: string | null;
+    homeTimeZone?: string | null;
+    tripTitle?: string | null;
+    tripSubtitle?: string | null;
     onSettingChange: (name: string, value: string | number) => void;
 };
 

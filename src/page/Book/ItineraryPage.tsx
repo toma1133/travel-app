@@ -55,7 +55,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
         [tripMembers, session?.user?.id]
     );
     const [memberFilter, setMemberFilter] = useState<string>("me");
-    const effectiveMemberFilter = memberFilter === "me" ? (session?.user?.id || "all") : memberFilter;
+    const effectiveMemberFilter = isPrinting ? "all" : memberFilter === "me" ? (session?.user?.id || "all") : memberFilter;
 
     const fullDaysMap = useMemo(
         () => Object.fromEntries((itinerarys || []).map((d) => [d.id, d])),
@@ -64,6 +64,13 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const filteredItineraries = useMemo(
         () => itinerarys?.map((d) => filterDayActivities(d, effectiveMemberFilter)),
         [itinerarys, effectiveMemberFilter]
+    );
+    const focusItineraries = useMemo(
+        () =>
+            (memberFilter === "all" && session?.user?.id
+                ? itinerarys?.map((d) => filterDayActivities(d, session.user.id))
+                : filteredItineraries) || itinerarys,
+        [memberFilter, session?.user?.id, itinerarys, filteredItineraries]
     );
     const hasSplitActivities = useMemo(
         () => itinerarys?.some((d) => d.activities?.some((a) => Array.isArray(a.participantIds) && a.participantIds.length > 0)) ?? false,
@@ -334,7 +341,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                             <div className="space-y-2.5 shrink-0">
                                 <LiveTravelFocusCard
                                     trip={tripData}
-                                    itineraries={filteredItineraries || itinerarys}
+                                    itineraries={focusItineraries || []}
                                     placesMap={linkedPlacesMap}
                                     weatherMap={weatherMap}
                                     selectedDayId={selectedDayFilter}
@@ -380,12 +387,22 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                                 <ItineraryList
                             onLoadDay={onLoadDay} itinerarys={filteredItineraries} pcSelectedDayId={selectedDayFilter} itineraryPlacesMap={dayPlacesMap} placeMap={linkedPlacesMap}
                             memberNameMap={memberNameMap}
+                            isAllMembersView={Boolean(isPrinting) || memberFilter === "all"}
+                            memberOptions={memberOptions}
+                            currentUserId={session?.user?.id}
 
                             onReorderActivities={handleReorderActivities}
                             isEditing={isEditing} isPrinting={isPrinting} theme={tripData?.theme_config ?? null} scrollContainerRef={scrollContainerRef}
                             onAddActivityBtnClick={(day) => {
                                 const sched = day.activities ? computeDayTimelineSchedule(day.activities, day) : [];
-                                const last = sched[sched.length - 1];
+                                const last =
+                                    memberFilter === "all" && sched.length > 0
+                                        ? sched.reduce((latest, cur) => {
+                                              const latestEnd = Math.max(latest.transit.arrivalAtMs || 0, latest.endAtMs || 0, latest.startAtMs || 0);
+                                              const curEnd = Math.max(cur.transit.arrivalAtMs || 0, cur.endAtMs || 0, cur.startAtMs || 0);
+                                              return curEnd > latestEnd ? cur : latest;
+                                          }, sched[0])
+                                        : sched[sched.length - 1];
                                 const defTime = last?.transit?.arrivalTime || last?.endTime || last?.startTime || "09:00";
                                 const defaultZone = tripLocalZone || day.time_zone || getBrowserTimeZone();
                                 setActivitySaveError("");

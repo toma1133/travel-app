@@ -10,6 +10,7 @@ import type {
 import type { TripThemeConf } from "../../models/types/TripTypes";
 
 import type { PlaceVM } from "../../models/types/PlaceTypes";
+import type { MemberOption } from "../../utils/ItineraryParticipantUtil";
 
 type ItineraryListProps = {
     isEditing: boolean;
@@ -19,6 +20,9 @@ type ItineraryListProps = {
     itineraryPlacesMap?: Record<string, PlaceVM[]>;
     placeMap?: Record<string, PlaceVM>;
     memberNameMap?: Record<string, string>;
+    isAllMembersView?: boolean;
+    memberOptions?: MemberOption[];
+    currentUserId?: string;
 
 
     onReorderActivities?: (itineraryDay: ItineraryVM, oldIndex: number, newIndex: number) => void;
@@ -51,6 +55,9 @@ const ItineraryList = ({
     itineraryPlacesMap,
     placeMap,
     memberNameMap,
+    isAllMembersView,
+    memberOptions,
+    currentUserId,
 
 
     onReorderActivities,
@@ -197,6 +204,9 @@ const ItineraryList = ({
                             dayPlaceIndexOffset={dayOffsets[itinerary.id] || 0}
                             placeMap={placeMap}
                             memberNameMap={memberNameMap}
+                            isAllMembersView={isAllMembersView}
+                            memberOptions={memberOptions}
+                            currentUserId={currentUserId}
 
 
                             onReorderActivities={onReorderActivities}

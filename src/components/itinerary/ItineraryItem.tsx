@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useMemo, type CSSProperties, type ReactNode } from "react";
 import {
     DndContext,
     closestCenter,
@@ -19,12 +19,15 @@ import { Plus } from "lucide-react";
 import type { ItineraryActivitiy, ItineraryVM } from "../../models/types/ItineraryTypes";
 import { hapticFeedback } from "../../utils/HapticUtil";
 import { computeDayTimelineSchedule, getTimelineConnection } from "../../utils/ItineraryTimeUtil";
+import type { MemberOption } from "../../utils/ItineraryParticipantUtil";
+import { buildAllMembersTimelineSegments } from "../../utils/ItinerarySplitTimelineUtil";
 import type { TripThemeConf } from "../../models/types/TripTypes";
 import type { PlaceVM } from "../../models/types/PlaceTypes";
 import useTripPlacesBatch from "../../hooks/place/UseTripPlacesBatch";
 import ItineraryDayHeader from "./timeline/ItineraryDayHeader";
 import ActivityTimelineCard from "./timeline/ActivityTimelineCard";
 import TransitConnectorNode from "./timeline/TransitConnectorNode";
+import SplitTimelineBlock from "./timeline/SplitTimelineBlock";
 
 type SortableActivityRowProps = {
     id: string;
@@ -69,6 +72,9 @@ type ItineraryItemProps = {
     dayPlaceIndexOffset?: number;
     placeMap?: Record<string, PlaceVM>;
     memberNameMap?: Record<string, string>;
+    isAllMembersView?: boolean;
+    memberOptions?: MemberOption[];
+    currentUserId?: string;
     onReorderActivities?: (itineraryDay: ItineraryVM, oldIndex: number, newIndex: number) => void;
     theme: TripThemeConf | null;
     onAddActivityBtnClick: (itineraryDay: ItineraryVM) => void;
@@ -91,6 +97,9 @@ const ItineraryItem = ({
     dayPlaceIndexOffset = 0,
     placeMap: externalPlaceMap,
     memberNameMap,
+    isAllMembersView = false,
+    memberOptions,
+    currentUserId,
     onReorderActivities,
     theme,
     onAddActivityBtnClick,
@@ -132,6 +141,38 @@ const ItineraryItem = ({
         return (isExpanded || isPrinting) && Array.isArray(itinerary.activities) ? computeDayTimelineSchedule(itinerary.activities, itinerary) : [];
     }, [itinerary, isExpanded, isPrinting]);
 
+    const splitTimeline = useMemo(() => {
+        if (!isAllMembersView || (!isExpanded && !isPrinting) || !Array.isArray(itinerary.activities)) {
+            return null;
+        }
+        return buildAllMembersTimelineSegments(itinerary.activities, itinerary, {
+            memberOptions,
+            memberNameMap,
+            currentUserId,
+        });
+    }, [isAllMembersView, isExpanded, isPrinting, itinerary, memberOptions, memberNameMap, currentUserId]);
+
+    const placeIndexByActivityIdx = useMemo(() => {
+        const indices: Array<number | null> = [];
+        let gpsCounter = 0;
+        (itinerary.activities || []).forEach((a) => {
+            const p = a.linkId ? placeMap[a.linkId] : null;
+            const hasGps = !!(p && typeof p.lat === "number" && typeof p.lng === "number" && !isNaN(p.lat) && !isNaN(p.lng));
+            if (hasGps) {
+                indices.push(dayPlaceIndexOffset + gpsCounter);
+                gpsCounter += 1;
+            } else {
+                indices.push(null);
+            }
+        });
+        return indices;
+    }, [itinerary.activities, placeMap, dayPlaceIndexOffset]);
+
+    const getPlaceIndex = useCallback(
+        (originalIdx: number) => placeIndexByActivityIdx[originalIdx] ?? null,
+        [placeIndexByActivityIdx]
+    );
+
     const canDrag = isEditing && !isPrinting && scheduleList.length >= 2 && !!onReorderActivities;
     const sortableIds = useMemo(
         () => scheduleList.map((_, i) => `${itinerary.id}-act-${i}`),
@@ -169,7 +210,69 @@ const ItineraryItem = ({
                     </div>
 
                     <div className={isPrinting ? "space-y-2" : "space-y-1.5"}>
-                        {scheduleList.length > 0 ? (
+                        {splitTimeline?.hasSplit ? (
+                            splitTimeline.segments.map((segment) => {
+                                if (segment.kind === "split") {
+                                    return (
+                                        <SplitTimelineBlock
+                                            key={segment.id}
+                                            segment={segment}
+                                            itineraryDay={itinerary}
+                                            placeMap={placeMap}
+                                            theme={theme}
+                                            isEditing={isEditing}
+                                            isPrinting={isPrinting}
+                                            memberNameMap={memberNameMap}
+                                            getPlaceIndex={getPlaceIndex}
+                                            onViewClick={onViewBtnClick}
+                                            onEditClick={onEditActivityBtnClick}
+                                            onDeleteClick={onDeleteActivityBtnClick}
+                                            onPlaceHover={onPlaceHover}
+                                        />
+                                    );
+                                }
+                                const { node } = segment;
+                                const linkedPlace = node.rawActivity.linkId ? placeMap[node.rawActivity.linkId] : null;
+                                return (
+                                    <div key={segment.id} className="space-y-1.5">
+                                        <ActivityTimelineCard
+                                            itineraryDay={itinerary}
+                                            activity={node.rawActivity}
+                                            activityIndex={node.originalIndex}
+                                            startTime={node.meta.startTime}
+                                            hasStayDuration={node.meta.hasStayDuration}
+                                            durationFormatted={node.meta.durationFormatted}
+                                            linkedPlace={linkedPlace}
+                                            theme={theme}
+                                            isEditing={isEditing}
+                                            isPrinting={isPrinting}
+                                            isDelayedFromPrev={node.isDelayedFromPrev}
+                                            delayFromPrevMinutes={node.delayFromPrevMinutes}
+                                            prevArrivalTime={node.prevArrivalTime}
+                                            customDelayText={node.customDelayText}
+                                            currentPlaceIndex={getPlaceIndex(node.originalIndex)}
+                                            memberNameMap={memberNameMap}
+                                            onViewClick={onViewBtnClick}
+                                            onEditClick={onEditActivityBtnClick}
+                                            onDeleteClick={onDeleteActivityBtnClick}
+                                            onPlaceHover={onPlaceHover}
+                                        />
+                                        {node.outgoingConnector && (
+                                            <TransitConnectorNode
+                                                transit={node.outgoingConnector.transit}
+                                                transitDetails={node.outgoingConnector.transitDetails}
+                                                isLateConflict={node.outgoingConnector.isLateConflict}
+                                                delayMinutes={node.outgoingConnector.delayMinutes}
+                                                freeGapMinutes={node.outgoingConnector.freeGapMinutes}
+                                                prefixLabel={node.outgoingConnector.prefixLabel}
+                                                targetLabel={node.outgoingConnector.targetLabel}
+                                                isPrinting={isPrinting}
+                                            />
+                                        )}
+                                    </div>
+                                );
+                            })
+                        ) : scheduleList.length > 0 ? (
                             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
                                 <SortableContext items={sortableIds} strategy={verticalListSortingStrategy}>
                                     {scheduleList.map((item, scheduleIdx) => {

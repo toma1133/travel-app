@@ -186,6 +186,65 @@ export type Database = {
                     }
                 ];
             };
+            checklist_items: {
+                Row: {
+                    id: string;
+                    trip_id: string;
+                    user_id: string;
+                    scope: string;
+                    group_id: string | null;
+                    group_name: string | null;
+                    member_ids: string[];
+                    category: string;
+                    title: string;
+                    is_completed: boolean;
+                    assignee: string | null;
+                    sort_order: number;
+                    created_at: string | null;
+                    updated_at: string | null;
+                };
+                Insert: {
+                    id?: string;
+                    trip_id: string;
+                    user_id?: string;
+                    scope?: string;
+                    group_id?: string | null;
+                    group_name?: string | null;
+                    member_ids?: string[];
+                    category?: string;
+                    title: string;
+                    is_completed?: boolean;
+                    assignee?: string | null;
+                    sort_order?: number;
+                    created_at?: string | null;
+                    updated_at?: string | null;
+                };
+                Update: {
+                    id?: string;
+                    trip_id?: string;
+                    user_id?: string;
+                    scope?: string;
+                    group_id?: string | null;
+                    group_name?: string | null;
+                    member_ids?: string[];
+                    category?: string;
+                    title?: string;
+                    is_completed?: boolean;
+                    assignee?: string | null;
+                    sort_order?: number;
+                    created_at?: string | null;
+                    updated_at?: string | null;
+                };
+                Relationships: [
+                    {
+                        foreignKeyName: "checklist_items_trip_id_fkey";
+                        columns: ["trip_id"];
+                        isOneToOne: false;
+                        referencedRelation: "trips";
+                        referencedColumns: ["id"];
+                    }
+                ];
+            };
             flights: {
                 Row: {
                     is_utc?: boolean;

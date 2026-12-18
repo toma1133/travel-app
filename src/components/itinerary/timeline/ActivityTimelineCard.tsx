@@ -39,6 +39,7 @@ type ActivityTimelineCardProps = {
     isDelayedFromPrev?: boolean;
     delayFromPrevMinutes?: number;
     prevArrivalTime?: string;
+    customDelayText?: string;
     currentPlaceIndex?: number | null;
     memberNameMap?: Record<string, string>;
     dragHandleProps?: {
@@ -66,6 +67,7 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
     isDelayedFromPrev = false,
     delayFromPrevMinutes = 0,
     prevArrivalTime,
+    customDelayText,
     currentPlaceIndex,
     memberNameMap,
     dragHandleProps,
@@ -392,10 +394,12 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
                                         {!isPrinting && isDelayedFromPrev && (
                                             <div
                                                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold text-[10px] bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20 w-fit"
-                                                title={`前一站預計抵達時間為 ${prevArrivalTime}`}
+                                                title={customDelayText || `前一站預計抵達時間為 ${prevArrivalTime}`}
                                             >
                                                 <AlertTriangle size={10} className="shrink-0 text-rose-500" />
-                                                <span>前站預計 {prevArrivalTime} 抵達（延誤約 {delayFromPrevMinutes} 分）</span>
+                                                <span>
+                                                    {customDelayText || `前站預計 ${prevArrivalTime} 抵達（延誤約 ${delayFromPrevMinutes} 分）`}
+                                                </span>
                                             </div>
                                         )}
                                     </div>
@@ -447,10 +451,10 @@ export const ActivityTimelineCard: React.FC<ActivityTimelineCardProps> = ({
                                 {!isPrinting && isDelayedFromPrev && (
                                     <span
                                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold text-[10px] bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30"
-                                        title={`前一站預計抵達時間為 ${prevArrivalTime}`}
+                                        title={customDelayText || `前一站預計抵達時間為 ${prevArrivalTime}`}
                                     >
                                         <AlertTriangle size={9} className="shrink-0" />
-                                        <span>前站預計 {prevArrivalTime} 抵達</span>
+                                        <span>{customDelayText || `前站預計 ${prevArrivalTime} 抵達`}</span>
                                     </span>
                                 )}
                             </div>

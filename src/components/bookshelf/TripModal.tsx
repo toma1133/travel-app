@@ -163,7 +163,7 @@ const TripModal = ({
                         localTimeZone={formData.settings_config?.localTimeZone}
                         homeTimeZone={formData.settings_config?.homeTimeZone}
                         tripTitle={formData.title}
-                        tripSubtitle={formData.subtitle}
+                        tripSubtitle={formData.subtitle ?? undefined}
                         onSettingChange={(name, value) => {
                             onSettingChange(name, value);
                         }}

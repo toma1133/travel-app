@@ -1,22 +1,18 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useOutletContext, useParams } from "react-router-dom";
 import {
     Plus,
     Share2,
     Search,
     Store,
-    ShoppingBag,
-    CheckCircle2,
-    Filter,
-    ArrowUpDown,
+    List,
     Gift,
-    Users,
-    User,
     MessageSquare,
     SlidersHorizontal,
-    ChevronDown,
-    ChevronUp,
     Calculator,
+    Wrench,
+    X,
 } from "lucide-react";
 import FloatingSpeedDial from "../../components/common/FloatingSpeedDial";
 import { useQueryClient } from "@tanstack/react-query";
@@ -29,15 +25,15 @@ import { shoppingRepo } from "../../services/repositories/ShoppingRepo";
 import SectionHeader from "../../components/common/SectionHeader";
 import DeleteModal from "../../components/common/DeleteModal";
 import ShoppingCard from "../../components/shopping/ShoppingCard";
+import ShoppingStoreGroup from "../../components/shopping/ShoppingStoreGroup";
+import ShoppingFilterSheet from "../../components/shopping/ShoppingFilterSheet";
 import SwipeableRow from "../../components/common/SwipeableRow";
 import ClerkShowModal from "../../components/shopping/ClerkShowModal";
-import TaxFreeBar from "../../components/shopping/TaxFreeBar";
 import PriceCompareModal from "../../components/shopping/PriceCompareModal";
 import ShoppingItemModal from "../../components/shopping/ShoppingItemModal";
 import StoreBatchBuyModal, {
     type BatchItemUpdate,
 } from "../../components/shopping/StoreBatchBuyModal";
-import RecipientFilter from "../../components/shopping/RecipientFilter";
 import RecipientSummaryModal from "../../components/shopping/RecipientSummaryModal";
 import ShareShoppingModal from "../../components/shopping/ShareShoppingModal";
 import ExportToBudgetModal from "../../components/shopping/ExportToBudgetModal";
@@ -77,22 +73,26 @@ const ShoppingPage = ({
 
     // React Query & Mutations
     const { data: rawItems = [], isLoading } = useShoppingItems(tripId);
-    const { insert, update, remove, toggleComplete } = useShoppingMutations();
+    const { insert, update, remove } = useShoppingMutations();
     const { data: places = [] } = usePlaces(tripId);
     const { data: tripMembers = [] } = useTripMembers(tripId, true);
 
     // Local UI states
+    const [quickAddName, setQuickAddName] = useState("");
     const [searchQuery, setSearchQuery] = useState("");
+    const [viewMode, setViewMode] = useState<"store" | "list">("store");
     const [selectedStore, setSelectedStore] = useState("all");
     const [selectedRecipient, setSelectedRecipient] = useState("all");
     const [selectedUser, setSelectedUser] = useState<string>("all");
     const [statusFilter, setStatusFilter] = useState<"all" | "unbought" | "bought">("all");
-    const [isFilterCollapsed, setIsFilterCollapsed] = useState(() => {
-        if (typeof window !== "undefined" && window.innerWidth >= 768) {
-            return false;
-        }
-        return true;
-    });
+    const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+
+    // Tools dropdown menu
+    const [isToolsOpen, setIsToolsOpen] = useState(false);
+    const [toolsPos, setToolsPos] = useState({ top: 0, left: 0 });
+    const toolsBtnRef = useRef<HTMLButtonElement>(null);
+    const toolsMenuRef = useRef<HTMLDivElement>(null);
+
     const [isCurrencyConverterOpen, setIsCurrencyConverterOpen] = useState(false);
     const [isStoreBatchBuyOpen, setIsStoreBatchBuyOpen] = useState(false);
     const [batchBuyStore, setBatchBuyStore] = useState<string>("");
@@ -105,7 +105,42 @@ const ShoppingPage = ({
         } catch {}
         return {};
     });
-    const [taxFreeStore, setTaxFreeStore] = useState<string>("");
+
+    // Close tools menu on outside click
+    useEffect(() => {
+        if (!isToolsOpen) return;
+        const handleClose = (e: Event) => {
+            if (
+                toolsMenuRef.current?.contains(e.target as Node) ||
+                toolsBtnRef.current?.contains(e.target as Node)
+            ) {
+                return;
+            }
+            setIsToolsOpen(false);
+        };
+        document.addEventListener("mousedown", handleClose);
+        window.addEventListener("scroll", handleClose, true);
+        return () => {
+            document.removeEventListener("mousedown", handleClose);
+            window.removeEventListener("scroll", handleClose, true);
+        };
+    }, [isToolsOpen]);
+
+    const handleToggleTools = () => {
+        if (isToolsOpen) {
+            setIsToolsOpen(false);
+            return;
+        }
+        const rect = toolsBtnRef.current?.getBoundingClientRect();
+        if (rect) {
+            const width = 188;
+            setToolsPos({
+                top: Math.min(window.innerHeight - 200, rect.bottom + 6),
+                left: Math.min(window.innerWidth - width - 12, Math.max(12, rect.right - width)),
+            });
+        }
+        setIsToolsOpen(true);
+    };
 
     // Sync store thresholds from rawItems and localStorage
     useEffect(() => {
@@ -208,7 +243,6 @@ const ShoppingPage = ({
             current.total += 1;
             if (!item.is_completed) current.unbought += 1;
 
-            // Calculate amount for tax-free calculation
             if (item.records && item.records.length > 0) {
                 const itemTotal = item.records.reduce(
                     (s, r) => s + (r.price || 0) * (r.quantity || 0),
@@ -221,7 +255,6 @@ const ShoppingPage = ({
         return Array.from(map.entries());
     }, [rawItems]);
 
-    // Helper: Map ambiguous "自己" to the creator's username or "我"
     const resolveRecipientName = (rec: string, itemUserId?: string | null) => {
         if (rec === "自己") {
             if (session?.user?.id && itemUserId === session.user.id) {
@@ -237,7 +270,6 @@ const ShoppingPage = ({
     // Filtered items
     const filteredItems = useMemo(() => {
         return rawItems.filter((item) => {
-            // Search query filter
             if (searchQuery.trim()) {
                 const q = searchQuery.toLowerCase();
                 const matchName = item.name.toLowerCase().includes(q);
@@ -247,38 +279,41 @@ const ShoppingPage = ({
                 if (!matchName && !matchLocal && !matchStore && !matchSpecs) return false;
             }
 
-            // Store filter
             if (selectedStore !== "all") {
                 const itemStore = item.store || "未指定店家";
                 if (itemStore !== selectedStore) return false;
             }
 
-            // Recipient filter
             if (selectedRecipient !== "all") {
                 const rawRecs = item.recipients?.length ? item.recipients : ["自己"];
                 const recs = rawRecs.map((r) => resolveRecipientName(r, item.user_id));
                 if (!recs.includes(selectedRecipient)) return false;
             }
 
-            // Member filter (Option A: View by User / Shared Trip)
             if (selectedUser === "me") {
                 if (session?.user?.id && item.user_id !== session.user.id) return false;
             } else if (selectedUser !== "all") {
                 if (item.user_id !== selectedUser) return false;
             }
 
-            // Status filter
             if (statusFilter === "unbought" && item.is_completed) return false;
             if (statusFilter === "bought" && !item.is_completed) return false;
 
             return true;
         });
-    }, [rawItems, searchQuery, selectedStore, selectedRecipient, selectedUser, statusFilter, session?.user?.id]);
+    }, [
+        rawItems,
+        searchQuery,
+        selectedStore,
+        selectedRecipient,
+        selectedUser,
+        statusFilter,
+        session?.user?.id,
+        tripMembers,
+    ]);
 
-    // Completed / Total summary
     const completedCount = rawItems.filter((i) => i.is_completed).length;
 
-    // All stores stats array with thresholds for unified TaxFreeBar
     const allStores = useMemo(() => {
         return storeStats.map(([name, stat]) => ({
             name,
@@ -289,18 +324,86 @@ const ShoppingPage = ({
         }));
     }, [storeStats, storeThresholds]);
 
+    // Grouped items for "store" viewMode
+    const groupedByStore = useMemo(() => {
+        const groups = new Map<string, ShoppingItemVM[]>();
+        filteredItems.forEach((item) => {
+            const key = item.store || "未指定店家";
+            const list = groups.get(key) || [];
+            list.push(item);
+            groups.set(key, list);
+        });
+
+        return Array.from(groups.entries())
+            .map(([storeName, items]) => {
+                const unboughtCount = items.filter((i) => !i.is_completed).length;
+                const totalAmount = items.reduce((sum, item) => {
+                    if (!item.records || item.records.length === 0) return sum;
+                    return (
+                        sum +
+                        item.records.reduce(
+                            (s, r) => s + (r.price || 0) * (r.quantity || 0),
+                            0
+                        )
+                    );
+                }, 0);
+                const linkedPlaceId = items.find((i) => i.place_id)?.place_id || null;
+                return {
+                    storeName,
+                    items,
+                    unboughtCount,
+                    totalAmount,
+                    threshold: storeThresholds[storeName] || 5000,
+                    linkedPlaceId,
+                };
+            })
+            .sort((a, b) => {
+                // Active stores first, "未指定店家" after named active stores, completed stores at bottom
+                const aActive = a.unboughtCount > 0;
+                const bActive = b.unboughtCount > 0;
+                if (aActive !== bActive) return aActive ? -1 : 1;
+                if (a.storeName === "未指定店家") return 1;
+                if (b.storeName === "未指定店家") return -1;
+                return a.storeName.localeCompare(b.storeName, "zh-Hant");
+            });
+    }, [filteredItems, storeThresholds]);
+
+    const activeFilterCount =
+        (selectedStore !== "all" ? 1 : 0) +
+        (selectedRecipient !== "all" ? 1 : 0) +
+        (selectedUser !== "all" ? 1 : 0);
+
     const handleViewPlace = (placeId: string) => {
         const found = places.find((p) => p.id === placeId);
-        if (found) {
-            setPreviewPlace(found);
-        }
+        if (found) setPreviewPlace(found);
     };
 
-    // Handlers
+    const handleQuickAdd = (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = quickAddName.trim();
+        if (!trimmed || !tripId) return;
+        const targetStore =
+            selectedStore !== "all" && selectedStore !== "未指定店家"
+                ? selectedStore
+                : null;
+        insert.mutate({
+            name: trimmed,
+            trip_id: tripId,
+            user_id: session?.user.id || "",
+            store: targetStore,
+            currency: tripData?.settings_config?.localCurrency || "JPY",
+            is_completed: false,
+            target_quantity: 1,
+        });
+        setQuickAddName("");
+    };
+
     const handleOpenCreateModal = (prefillData?: Partial<ShoppingItemVM>) => {
         setItemModalMode("create");
         if (prefillData) {
             setEditingItem(prefillData as ShoppingItemVM);
+        } else if (selectedStore !== "all" && selectedStore !== "未指定店家") {
+            setEditingItem({ store: selectedStore } as ShoppingItemVM);
         } else {
             setEditingItem(null);
         }
@@ -346,7 +449,6 @@ const ShoppingPage = ({
         });
     };
 
-    // Flexible in-store bought quantity stepper (+1 or -1 with full reversal)
     const handleUpdateBoughtQty = (item: ShoppingItemVM, newQty: number) => {
         const safeQty = Math.max(0, newQty);
         const targetQty = item.target_quantity || 1;
@@ -366,22 +468,11 @@ const ShoppingPage = ({
                 ];
             }
         } else if (records.length === 1) {
-            nextRecords = [
-                {
-                    ...records[0],
-                    quantity: safeQty,
-                },
-            ];
+            nextRecords = [{ ...records[0], quantity: safeQty }];
         } else {
             const otherTotal = records.slice(1).reduce((s, r) => s + (r.quantity || 0), 0);
             const primaryQty = Math.max(0, safeQty - otherTotal);
-            nextRecords = [
-                {
-                    ...records[0],
-                    quantity: primaryQty,
-                },
-                ...records.slice(1),
-            ];
+            nextRecords = [{ ...records[0], quantity: primaryQty }, ...records.slice(1)];
         }
 
         const isCompletedNow = targetQty > 0 ? safeQty >= targetQty : false;
@@ -392,13 +483,11 @@ const ShoppingPage = ({
         });
     };
 
-    // Master complete checkbox toggle (Checked = full targetQty, Unchecked = 0 quantity reversal)
     const handleToggleComplete = (item: ShoppingItemVM, targetCompleted: boolean) => {
         const targetQty = item.target_quantity || 1;
         const records = item.records || [];
 
         if (!targetCompleted) {
-            // User unchecks: completely reset is_completed to false and set records quantity to 0
             const nextRecords = records.map((r) => ({ ...r, quantity: 0 }));
             update.mutate({
                 id: item.id,
@@ -406,7 +495,6 @@ const ShoppingPage = ({
                 is_completed: false,
             });
         } else {
-            // User checks: mark as completed and set records quantity to targetQty
             let nextRecords = [...records];
             if (nextRecords.length === 0) {
                 nextRecords = [
@@ -419,10 +507,7 @@ const ShoppingPage = ({
                     },
                 ];
             } else {
-                nextRecords[0] = {
-                    ...nextRecords[0],
-                    quantity: targetQty,
-                };
+                nextRecords[0] = { ...nextRecords[0], quantity: targetQty };
             }
             update.mutate({
                 id: item.id,
@@ -432,26 +517,16 @@ const ShoppingPage = ({
         }
     };
 
-    // Helper: Determine creator label for each shopping item
     const getCreatorLabel = (userId?: string | null) => {
         if (!userId) return null;
-        if (session?.user?.id && userId === session.user.id) {
-            return "由我新增";
-        }
+        if (session?.user?.id && userId === session.user.id) return null;
         const member = tripMembers.find((m) => m.user_id === userId);
         if (member) {
-            const name = member.profiles?.username || member.profiles?.email?.split("@")[0] || "旅伴";
-            return `由 ${name} 新增`;
+            return member.profiles?.username || member.profiles?.email?.split("@")[0] || "旅伴";
         }
-        return "旅伴新增";
+        return "旅伴";
     };
 
-    // Other trip members for filtering pills
-    const otherMembers = useMemo(() => {
-        return tripMembers.filter((m) => m.user_id !== session?.user?.id);
-    }, [tripMembers, session?.user?.id]);
-
-    // Open store batch buy modal
     const handleOpenStoreBatchBuy = (storeName?: string) => {
         const targetStore =
             storeName ||
@@ -460,7 +535,6 @@ const ShoppingPage = ({
         setIsStoreBatchBuyOpen(true);
     };
 
-    // Batch update handler
     const handleSaveStoreBatchBuy = async (updates: BatchItemUpdate[]) => {
         try {
             await Promise.all(
@@ -520,13 +594,40 @@ const ShoppingPage = ({
         });
     };
 
+    const renderCard = (item: ShoppingItemVM, hideStoreBadge: boolean) => (
+        <SwipeableRow
+            key={item.id}
+            onSwipeRight={() => handleToggleComplete(item, !item.is_completed)}
+            rightLabel={item.is_completed ? "設為未購" : "標記已購"}
+            onSwipeLeft={() => setItemToDelete(item)}
+            leftLabel="刪除商品"
+        >
+            <ShoppingCard
+                item={item}
+                tripData={tripData}
+                creatorLabel={getCreatorLabel(item.user_id)}
+                isSelfItem={!session?.user?.id || item.user_id === session.user.id}
+                hideStoreBadge={hideStoreBadge}
+                resolveRecipient={(rec) => resolveRecipientName(rec, item.user_id)}
+                onToggleComplete={handleToggleComplete}
+                onUpdateBoughtQty={handleUpdateBoughtQty}
+                onShowToClerk={setClerkItem}
+                onOpenPriceCompare={setPriceCompareItem}
+                onEdit={handleOpenEditModal}
+                onDelete={setItemToDelete}
+                onExportToBudget={handleExportToBudget}
+                onViewPlace={handleViewPlace}
+            />
+        </SwipeableRow>
+    );
+
     return (
         <div
             className={`font-[Noto_Sans_TC] h-full text-foreground ${
                 tripData?.theme_config?.bg || "bg-background"
             } dark:bg-background overflow-hidden flex flex-col w-full`}
         >
-            {/* Pinned Top: Header, Notices, Filters & Tax-Free Hub */}
+            {/* Pinned Top */}
             <div className="shrink-0 w-full flex flex-col">
                 {!isPrinting && (
                     <SectionHeader
@@ -537,284 +638,255 @@ const ShoppingPage = ({
                     />
                 )}
 
-                {/* Success Toast Notice */}
                 {budgetSuccessNotice && (
                     <div className="mx-4 sm:mx-6 md:mx-8 mt-2 p-3 rounded-2xl bg-emerald-500 text-white font-bold text-xs shadow-md animate-in fade-in flex items-center justify-between">
                         <span>{budgetSuccessNotice}</span>
                         <button
                             type="button"
                             onClick={() => setBudgetSuccessNotice("")}
-                            className="text-white/80 hover:text-white"
+                            className="text-white/80 hover:text-white cursor-pointer"
                         >
                             ✕
                         </button>
                     </div>
                 )}
 
-                {/* Pinned Controls, Filters & Tax-Free Hub */}
-                <div className="px-4 sm:px-6 md:px-8 pt-2.5 pb-2.5 space-y-2.5 w-full border-b border-border/40 bg-background/50 backdrop-blur-xs">
-                    {/* Search & Actions Controls */}
-                    <div className="flex flex-col md:flex-row gap-2.5 items-stretch md:items-center justify-between">
-                        {/* Search bar */}
+                {/* Streamlined 2-Row Top Bar */}
+                <div className="px-4 sm:px-6 md:px-8 pt-2.5 pb-2.5 space-y-2 w-full border-b border-border/40 bg-background/60 backdrop-blur-xs">
+                    {/* Row 1: Quick Add Bar */}
+                    <form onSubmit={handleQuickAdd} className="flex items-center gap-2">
                         <div className="relative flex-1">
-                            <Search
+                            <Plus
                                 size={15}
-                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-primary"
                             />
                             <input
                                 type="text"
-                                placeholder="搜尋商品名稱、外文原名、店家或規格標籤..."
+                                placeholder={
+                                    selectedStore !== "all" && selectedStore !== "未指定店家"
+                                        ? `在「${selectedStore}」快速新增商品 (按 Enter)...`
+                                        : "快速新增商品名稱 (按 Enter 立即加入)..."
+                                }
+                                value={quickAddName}
+                                onChange={(e) => setQuickAddName(e.target.value)}
+                                className="w-full pl-9 pr-3 py-2 bg-card border border-border/80 rounded-2xl text-xs text-foreground outline-none shadow-2xs placeholder:text-muted-foreground/50 focus:border-primary/60 focus:ring-2 focus:ring-primary/15 transition-all"
+                            />
+                        </div>
+
+                        {quickAddName.trim() && (
+                            <button
+                                type="submit"
+                                className="px-3.5 py-2 rounded-2xl bg-primary text-primary-foreground text-xs font-bold hover:opacity-90 active:scale-95 transition-all cursor-pointer shadow-xs shrink-0"
+                            >
+                                新增
+                            </button>
+                        )}
+
+                        <button
+                            type="button"
+                            onClick={() =>
+                                handleOpenCreateModal(
+                                    quickAddName.trim() ? { name: quickAddName.trim() } : undefined
+                                )
+                            }
+                            className="px-3 py-2 rounded-2xl bg-card border border-border/80 hover:bg-muted text-foreground text-xs font-bold flex items-center gap-1 shrink-0 transition-all cursor-pointer shadow-2xs"
+                            title="開啟完整商品編輯表單"
+                        >
+                            <Plus size={14} className="text-primary" />
+                            <span className="hidden sm:inline">完整新增</span>
+                        </button>
+                    </form>
+
+                    {/* Row 2: Status Tabs + Search + View Toggle + Filter + Tools */}
+                    <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                        {/* Status Filter */}
+                        <div className="flex items-center gap-0.5 bg-card border border-border/80 p-0.5 rounded-xl shrink-0 shadow-2xs">
+                            <button
+                                type="button"
+                                onClick={() => setStatusFilter("all")}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                    statusFilter === "all"
+                                        ? "bg-primary text-primary-foreground shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                            >
+                                全部 ({rawItems.length})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStatusFilter("unbought")}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                    statusFilter === "unbought"
+                                        ? "bg-rose-500 text-white shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                            >
+                                未買 ({rawItems.length - completedCount})
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStatusFilter("bought")}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                    statusFilter === "bought"
+                                        ? "bg-emerald-500 text-white shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                            >
+                                已買 ({completedCount})
+                            </button>
+                        </div>
+
+                        {/* Search */}
+                        <div className="relative flex-1 min-w-[120px]">
+                            <Search
+                                size={13}
+                                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                            />
+                            <input
+                                type="text"
+                                placeholder="搜尋品名或店家..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="w-full pl-9 pr-4 py-2 bg-card border border-border/80 rounded-2xl text-xs text-foreground outline-none shadow-2xs placeholder:text-muted-foreground/50"
+                                className="w-full pl-8 pr-6 py-1.5 bg-card border border-border/80 rounded-xl text-xs text-foreground outline-none placeholder:text-muted-foreground/50"
                             />
                             {searchQuery && (
                                 <button
                                     type="button"
                                     onClick={() => setSearchQuery("")}
-                                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs"
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-[11px] cursor-pointer"
                                 >
                                     ✕
                                 </button>
                             )}
                         </div>
 
-                        {/* Actions & Status Filters */}
-                        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap justify-end">
-                            {/* 結帳小卡 */}
+                        {/* View Mode Toggle: Store Group (default) vs Flat List */}
+                        <div className="flex items-center bg-card border border-border/80 p-0.5 rounded-xl shrink-0">
                             <button
                                 type="button"
-                                onClick={() => setIsClerkPhraseModalOpen(true)}
-                                className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 transition-all cursor-pointer shadow-2xs active:scale-95"
-                                title="出國結帳對話速查庫 (大字展示與語音發音)"
-                            >
-                                <MessageSquare size={13} />
-                                <span>結帳小卡</span>
-                            </button>
-
-                            {/* 分享 */}
-                            <button
-                                type="button"
-                                onClick={() => setIsShareModalOpen(true)}
-                                className="flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-foreground transition-all cursor-pointer shadow-2xs active:scale-95"
-                                title="分享或匯入購物清單"
-                            >
-                                <Share2 size={13} />
-                                <span>分享</span>
-                            </button>
-
-                            {/* Status Filters: 全部 / 未買 / 已買 */}
-                            <div className="flex items-center gap-1 bg-card border border-border/80 p-1 rounded-xl shrink-0 shadow-2xs">
-                                <button
-                                    type="button"
-                                    onClick={() => setStatusFilter("all")}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                                        statusFilter === "all"
-                                            ? "bg-primary text-primary-foreground shadow-2xs"
-                                            : "text-muted-foreground hover:text-foreground"
-                                    }`}
-                                >
-                                    全部 ({rawItems.length})
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setStatusFilter("unbought")}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                                        statusFilter === "unbought"
-                                            ? "bg-rose-500 text-white shadow-2xs"
-                                            : "text-muted-foreground hover:text-foreground"
-                                    }`}
-                                >
-                                    未買 ({rawItems.length - completedCount})
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setStatusFilter("bought")}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                                        statusFilter === "bought"
-                                            ? "bg-emerald-500 text-white shadow-2xs"
-                                            : "text-muted-foreground hover:text-foreground"
-                                    }`}
-                                >
-                                    已買 ({completedCount})
-                                </button>
-                            </div>
-
-                            {/* 展開 / 收合進階篩選 (精簡模式切換) */}
-                            <button
-                                type="button"
-                                onClick={() => setIsFilterCollapsed(!isFilterCollapsed)}
-                                className={`flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer shadow-2xs active:scale-95 ${
-                                    !isFilterCollapsed || selectedUser !== "all" || selectedRecipient !== "all" || selectedStore !== "all"
-                                        ? "bg-primary/10 text-primary border-primary/30"
-                                        : "bg-card text-muted-foreground hover:text-foreground border-border"
+                                onClick={() => setViewMode("store")}
+                                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    viewMode === "store"
+                                        ? "bg-foreground text-background shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
                                 }`}
-                                title={isFilterCollapsed ? "展開進階篩選與免稅進度" : "收合篩選 (精簡模式)"}
+                                title="依店家分組顯示"
                             >
-                                <SlidersHorizontal size={13} />
-                                <span className="hidden sm:inline">{isFilterCollapsed ? "進階篩選" : "精簡模式"}</span>
-                                <ChevronDown size={13} className={`transition-transform duration-200 ${isFilterCollapsed ? "" : "rotate-180"}`} />
+                                <Store size={12} />
+                                <span className="hidden md:inline">店家分組</span>
                             </button>
-
-                            {/* 新增商品主按鈕 (桌面版顯示，手機版使用右下角 FAB) */}
                             <button
                                 type="button"
-                                onClick={() => handleOpenCreateModal()}
-                                className="hidden md:flex items-center gap-1.5 text-xs font-bold px-3.5 py-2 rounded-xl bg-primary text-primary-foreground hover:opacity-90 active:scale-95 transition-all cursor-pointer shadow-xs"
+                                onClick={() => setViewMode("list")}
+                                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                    viewMode === "list"
+                                        ? "bg-foreground text-background shadow-2xs"
+                                        : "text-muted-foreground hover:text-foreground"
+                                }`}
+                                title="單純清單檢視"
                             >
-                                <Plus size={14} />
-                                <span>新增商品</span>
+                                <List size={12} />
+                                <span className="hidden md:inline">清單</span>
                             </button>
                         </div>
+
+                        {/* Filter Sheet Trigger */}
+                        <button
+                            type="button"
+                            onClick={() => setIsFilterSheetOpen(true)}
+                            className={`flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer shrink-0 ${
+                                activeFilterCount > 0
+                                    ? "bg-primary/10 text-primary border-primary/30"
+                                    : "bg-card text-muted-foreground hover:text-foreground border-border/80"
+                            }`}
+                            title="篩選店家、旅伴與對象"
+                        >
+                            <SlidersHorizontal size={13} />
+                            <span className="hidden sm:inline">篩選</span>
+                            {activeFilterCount > 0 && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-primary text-primary-foreground text-[10px] font-mono">
+                                    {activeFilterCount}
+                                </span>
+                            )}
+                        </button>
+
+                        {/* Tools Menu Trigger */}
+                        <button
+                            ref={toolsBtnRef}
+                            type="button"
+                            onClick={handleToggleTools}
+                            className={`flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-xl border transition-all cursor-pointer shrink-0 ${
+                                isToolsOpen
+                                    ? "bg-primary text-primary-foreground border-primary"
+                                    : "bg-card text-muted-foreground hover:text-foreground border-border/80"
+                            }`}
+                            title="結帳小卡、分送彙總、匯率與分享"
+                        >
+                            <Wrench size={13} />
+                            <span className="hidden sm:inline">工具</span>
+                        </button>
                     </div>
 
-                    {/* Compact Filter Status Bar (shown when collapsed) */}
-                    {isFilterCollapsed && (
-                        <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={() => setIsFilterCollapsed(false)}
-                            className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-card border border-border/80 text-xs cursor-pointer shadow-2xs hover:bg-muted/50 transition-colors"
-                        >
-                            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                                <span className="text-muted-foreground shrink-0 text-[11px] font-bold">篩選：</span>
-                                {selectedUser !== "all" && (
-                                    <span className="shrink-0 px-2 py-0.5 rounded-lg bg-primary/10 text-primary text-[10px] font-bold">
-                                        👤 {selectedUser === "me" ? "我的清單" : otherMembers.find((m) => m.user_id === selectedUser)?.profiles?.username || "旅伴"}
+                    {/* Conditional Active Filter Chips */}
+                    {activeFilterCount > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5 text-[11px]">
+                            {selectedStore !== "all" && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedStore("all")}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold cursor-pointer"
+                                >
+                                    <span>🏪 {selectedStore}</span>
+                                    <X size={11} />
+                                </button>
+                            )}
+                            {selectedUser !== "all" && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedUser("all")}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/15 text-primary font-bold cursor-pointer"
+                                >
+                                    <span>
+                                        👤{" "}
+                                        {selectedUser === "me"
+                                            ? "我的清單"
+                                            : tripMembers.find((m) => m.user_id === selectedUser)
+                                                  ?.profiles?.username || "旅伴"}
                                     </span>
-                                )}
-                                {selectedRecipient !== "all" && (
-                                    <span className="shrink-0 px-2 py-0.5 rounded-lg bg-pink-500/10 text-pink-600 dark:text-pink-400 text-[10px] font-bold">
-                                        🎁 {resolveRecipientName(selectedRecipient, session?.user?.id)}
-                                    </span>
-                                )}
-                                {selectedStore !== "all" && (
-                                    <span className="shrink-0 px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 text-[10px] font-bold">
-                                        🏪 {selectedStore}
-                                    </span>
-                                )}
-                                {selectedUser === "all" && selectedRecipient === "all" && selectedStore === "all" && (
-                                    <span className="text-muted-foreground text-[11px]">
-                                        所有店家、成員與對象
-                                    </span>
-                                )}
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0 text-primary text-[11px] font-bold">
-                                <span>展開篩選</span>
-                                <ChevronDown size={12} />
-                            </div>
+                                    <X size={11} />
+                                </button>
+                            )}
+                            {selectedRecipient !== "all" && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedRecipient("all")}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-600 dark:text-pink-400 font-bold cursor-pointer"
+                                >
+                                    <span>🎁 {selectedRecipient}</span>
+                                    <X size={11} />
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setSelectedStore("all");
+                                    setSelectedUser("all");
+                                    setSelectedRecipient("all");
+                                }}
+                                className="text-muted-foreground hover:text-foreground font-semibold underline px-1 cursor-pointer"
+                            >
+                                清除全部
+                            </button>
                         </div>
                     )}
-
-                    {/* Full Filter Section (MemberFilter, RecipientFilter, TaxFreeBar) */}
-                    <div className={`${isFilterCollapsed ? "hidden" : "block"} space-y-2.5 animate-in fade-in duration-200`}>
-                        {/* Member Filter Row */}
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar text-xs">
-                            <div className="flex items-center gap-1 text-muted-foreground font-bold text-xs shrink-0 pr-1">
-                                <Users size={13} className="text-primary" />
-                                <span>成員：</span>
-                            </div>
-
-                            {/* All Members */}
-                            <button
-                                type="button"
-                                onClick={() => setSelectedUser("all")}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1 border ${
-                                    selectedUser === "all"
-                                        ? "bg-foreground text-background border-foreground shadow-2xs"
-                                        : "bg-card border-border/70 text-muted-foreground hover:text-foreground"
-                                }`}
-                            >
-                                <span>全部旅伴</span>
-                                <span className="text-[10px] font-mono opacity-80">({rawItems.length})</span>
-                            </button>
-
-                            {/* My Items */}
-                            <button
-                                type="button"
-                                onClick={() => setSelectedUser("me")}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1 border ${
-                                    selectedUser === "me"
-                                        ? "bg-primary text-primary-foreground border-primary shadow-2xs"
-                                        : "bg-card border-border/70 text-muted-foreground hover:text-foreground"
-                                }`}
-                            >
-                                <User size={11} />
-                                <span>我的清單</span>
-                                <span className="text-[10px] font-mono opacity-80">
-                                    ({rawItems.filter((i) => i.user_id === session?.user?.id).length})
-                                </span>
-                            </button>
-
-                            {/* Other members */}
-                            {otherMembers.map((m) => {
-                                const count = rawItems.filter((i) => i.user_id === m.user_id).length;
-                                const name = m.profiles?.username || m.profiles?.email?.split("@")[0] || "旅伴";
-                                const isSelected = selectedUser === m.user_id;
-
-                                return (
-                                    <button
-                                        key={m.user_id}
-                                        type="button"
-                                        onClick={() => setSelectedUser(m.user_id)}
-                                        className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1 border ${
-                                            isSelected
-                                                ? "bg-primary text-primary-foreground border-primary shadow-2xs"
-                                                : "bg-card border-border/70 text-muted-foreground hover:text-foreground"
-                                        }`}
-                                    >
-                                        <span>{name}</span>
-                                        <span className="text-[10px] font-mono opacity-80">({count})</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-
-                        {/* Recipient Filter Row */}
-                        <RecipientFilter
-                            items={rawItems}
-                            selectedRecipient={selectedRecipient}
-                            resolveRecipient={(rec, item) => resolveRecipientName(rec, item.user_id)}
-                            onSelectRecipient={setSelectedRecipient}
-                            onOpenSummary={() => setIsRecipientSummaryOpen(true)}
-                        />
-
-                        {/* Unified Store & Tax-Free Hub */}
-                        {allStores.length > 0 && (
-                            <TaxFreeBar
-                                selectedStore={selectedStore}
-                                allStores={allStores}
-                                currency={tripData?.settings_config?.localCurrency || "JPY"}
-                                onSelectStore={(st) => {
-                                    setSelectedStore(st);
-                                    setTaxFreeStore(st);
-                                }}
-                                onUpdateThreshold={handleUpdateThreshold}
-                                onOpenStoreBatchBuy={handleOpenStoreBatchBuy}
-                            />
-                        )}
-
-                        {/* Mobile Quick Collapse Button when expanded */}
-                        <div className="md:hidden flex justify-center pt-0.5">
-                            <button
-                                type="button"
-                                onClick={() => setIsFilterCollapsed(true)}
-                                className="flex items-center gap-1 text-[11px] font-bold text-muted-foreground hover:text-foreground py-1 px-3 rounded-lg hover:bg-muted/60 transition-colors cursor-pointer"
-                            >
-                                <span>收合篩選 (精簡模式)</span>
-                                <ChevronUp size={12} />
-                            </button>
-                        </div>
-                    </div>
                 </div>
             </div>
 
-            {/* Scrollable Shopping Items Container */}
+            {/* Scrollable Shopping Content */}
             <div
                 data-scroll-container="true"
-                className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 sm:px-6 md:px-8 py-3 pb-28 md:pb-12 w-full"
+                className="flex-1 min-h-0 overflow-y-auto no-scrollbar px-4 sm:px-6 md:px-8 py-3.5 pb-28 md:pb-12 w-full"
             >
-                {/* Shopping Cards Grid */}
                 {filteredItems.length === 0 ? (
                     <div className="py-16 text-center space-y-3 bg-card/60 rounded-3xl border border-dashed border-border/80">
                         <div className="w-16 h-16 rounded-2xl bg-muted flex items-center justify-center mx-auto text-3xl">
@@ -827,7 +899,7 @@ const ShoppingPage = ({
                         </div>
                         <p className="text-xs text-muted-foreground max-w-sm mx-auto">
                             {rawItems.length === 0
-                                ? "點擊上方「新增商品」開始建立日本/海外旅遊必買伴手禮清單吧！"
+                                ? "直接在上方輸入框打字按 Enter，或點擊「完整新增」建立購物清單！"
                                 : "嘗試調整搜尋關鍵字、店家或受贈對象篩選條件。"}
                         </p>
                         {rawItems.length === 0 && (
@@ -841,40 +913,118 @@ const ShoppingPage = ({
                             </button>
                         )}
                     </div>
-                ) : (
-                    <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 sm:gap-6">
-                        {filteredItems.map((item) => (
-                            <SwipeableRow
-                                key={item.id}
-                                className="h-full"
-                                onSwipeRight={() => handleToggleComplete(item, !item.is_completed)}
-                                rightLabel={item.is_completed ? "設為未購" : "標記已購"}
-                                onSwipeLeft={() => setItemToDelete(item)}
-                                leftLabel="刪除商品"
+                ) : viewMode === "store" ? (
+                    <div className="space-y-5">
+                        {groupedByStore.map((group) => (
+                            <ShoppingStoreGroup
+                                key={group.storeName}
+                                storeName={group.storeName}
+                                items={group.items}
+                                totalAmount={group.totalAmount}
+                                threshold={group.threshold}
+                                currency={tripData?.settings_config?.localCurrency || "JPY"}
+                                linkedPlaceId={group.linkedPlaceId}
+                                onUpdateThreshold={handleUpdateThreshold}
+                                onOpenStoreBatchBuy={handleOpenStoreBatchBuy}
+                                onQuickAddInStore={(st) =>
+                                    handleOpenCreateModal({ store: st })
+                                }
+                                onViewPlace={handleViewPlace}
                             >
-                                <ShoppingCard
-                                    item={item}
-                                    tripData={tripData}
-                                    creatorLabel={getCreatorLabel(item.user_id)}
-                                    resolveRecipient={(rec) => resolveRecipientName(rec, item.user_id)}
-                                    onToggleComplete={handleToggleComplete}
-                                    onUpdateBoughtQty={handleUpdateBoughtQty}
-                                    onShowToClerk={setClerkItem}
-                                    onOpenPriceCompare={setPriceCompareItem}
-                                    onEdit={handleOpenEditModal}
-                                    onDelete={setItemToDelete}
-                                    onExportToBudget={handleExportToBudget}
-                                    onViewPlace={handleViewPlace}
-                                />
-                            </SwipeableRow>
+                                {group.items.map((item) => renderCard(item, true))}
+                            </ShoppingStoreGroup>
                         ))}
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-2.5 sm:gap-3">
+                        {filteredItems.map((item) => renderCard(item, false))}
                     </div>
                 )}
             </div>
 
+            {/* Tools Portal Menu */}
+            {isToolsOpen &&
+                createPortal(
+                    <div
+                        ref={toolsMenuRef}
+                        style={{ top: toolsPos.top, left: toolsPos.left }}
+                        className="fixed z-[100] w-[188px] rounded-2xl bg-card/98 dark:bg-neutral-900/98 backdrop-blur-xl border border-border shadow-2xl p-1.5 space-y-0.5 text-xs animate-in fade-in zoom-in-95 duration-150"
+                    >
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsToolsOpen(false);
+                                setIsClerkPhraseModalOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-muted flex items-center gap-2 text-amber-600 dark:text-amber-400 font-semibold cursor-pointer text-left"
+                        >
+                            <MessageSquare size={14} />
+                            <span>結帳會話小卡</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsToolsOpen(false);
+                                setIsRecipientSummaryOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-muted flex items-center gap-2 text-purple-600 dark:text-purple-400 font-semibold cursor-pointer text-left"
+                        >
+                            <Gift size={14} />
+                            <span>親友分送彙總</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsToolsOpen(false);
+                                setIsCurrencyConverterOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-muted flex items-center gap-2 text-blue-600 dark:text-blue-400 font-semibold cursor-pointer text-left"
+                        >
+                            <Calculator size={14} />
+                            <span>即時匯率換算</span>
+                        </button>
+                        <div className="my-1 border-t border-border/60" />
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setIsToolsOpen(false);
+                                setIsShareModalOpen(true);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-xl hover:bg-muted flex items-center gap-2 text-foreground font-semibold cursor-pointer text-left"
+                        >
+                            <Share2 size={14} />
+                            <span>分享 / 匯入清單</span>
+                        </button>
+                    </div>,
+                    document.body
+                )}
+
+            {/* Filter Sheet Modal */}
+            <ShoppingFilterSheet
+                isOpen={isFilterSheetOpen}
+                onClose={() => setIsFilterSheetOpen(false)}
+                items={rawItems}
+                stores={allStores}
+                tripMembers={tripMembers}
+                currentUserId={session?.user?.id}
+                selectedStore={selectedStore}
+                selectedUser={selectedUser}
+                selectedRecipient={selectedRecipient}
+                resolveRecipient={(rec, item) => resolveRecipientName(rec, item.user_id)}
+                onSelectStore={setSelectedStore}
+                onSelectUser={setSelectedUser}
+                onSelectRecipient={setSelectedRecipient}
+                onResetAll={() => {
+                    setSelectedStore("all");
+                    setSelectedUser("all");
+                    setSelectedRecipient("all");
+                }}
+                onOpenRecipientSummary={() => setIsRecipientSummaryOpen(true)}
+            />
+
             {/* Modals */}
             <ShoppingItemModal
-                key={isItemModalOpen ? (editingItem?.id || "create") : "closed"}
+                key={isItemModalOpen ? editingItem?.id || "create" : "closed"}
                 isOpen={isItemModalOpen}
                 mode={itemModalMode}
                 initialData={editingItem}
@@ -927,7 +1077,6 @@ const ShoppingPage = ({
                 />
             )}
 
-            {/* Export To Budget Modal (Requirement 5) */}
             {budgetExportItem && (
                 <ExportToBudgetModal
                     item={budgetExportItem}
@@ -978,21 +1127,22 @@ const ShoppingPage = ({
                 />
             )}
 
-            {/* Tax Free Celebration Animation & Confetti */}
             <TaxFreeCelebration
                 allStores={allStores}
                 currency={tripData?.settings_config?.localCurrency || "JPY"}
                 onOpenClerkPhrases={() => setIsClerkPhraseModalOpen(true)}
             />
 
-            {/* Floating Instant Currency Converter */}
             <FloatingCurrencyConverter
                 tripData={tripData}
                 isOpen={isCurrencyConverterOpen}
                 onOpenChange={setIsCurrencyConverterOpen}
                 hideTriggerButtonOnMobile={true}
                 onAddToList={(amount, currency) => {
-                    const targetStore = selectedStore !== "all" ? selectedStore : "";
+                    const targetStore =
+                        selectedStore !== "all" && selectedStore !== "未指定店家"
+                            ? selectedStore
+                            : "";
                     handleOpenCreateModal({
                         currency,
                         store: targetStore,
@@ -1009,22 +1159,24 @@ const ShoppingPage = ({
                 }}
             />
 
-            {/* Standalone Clerk Phrase Pocketbook Modal */}
             <ClerkPhraseModal
                 isOpen={isClerkPhraseModalOpen}
                 tripData={tripData}
                 onClose={() => setIsClerkPhraseModalOpen(false)}
             />
 
-            {/* 手機版統一摺疊式懸浮按鈕 (Speed Dial) - 初始狀態僅顯示單一懸浮按鈕 */}
             <FloatingSpeedDial
                 className="md:hidden"
                 mainLabel="購物快捷功能"
-                themeAccent={typeof tripData?.theme_config?.accent === "string" ? tripData.theme_config.accent : undefined}
+                themeAccent={
+                    typeof tripData?.theme_config?.accent === "string"
+                        ? tripData.theme_config.accent
+                        : undefined
+                }
                 actions={[
                     {
                         id: "create-item",
-                        label: "新增商品",
+                        label: "完整新增商品",
                         icon: <Plus size={20} />,
                         colorClass: "bg-primary text-primary-foreground",
                         onClick: () => handleOpenCreateModal(),

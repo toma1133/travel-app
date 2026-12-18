@@ -20,6 +20,8 @@ type TransitConnectorNodeProps = {
     delayMinutes: number;
     freeGapMinutes: number;
     isPrinting?: boolean;
+    prefixLabel?: string;
+    targetLabel?: string;
 };
 
 export const TransitConnectorNode: React.FC<TransitConnectorNodeProps> = ({
@@ -29,12 +31,31 @@ export const TransitConnectorNode: React.FC<TransitConnectorNodeProps> = ({
     delayMinutes,
     freeGapMinutes,
     isPrinting = false,
+    prefixLabel,
+    targetLabel,
 }) => {
     if (!transit.hasTransit) {
+        if (!isPrinting && isLateConflict && delayMinutes > 0) {
+            return (
+                <div className="flex items-center my-1.5 text-[10px]">
+                    <div className="w-12 sm:w-14 shrink-0" />
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-bold bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30">
+                        <AlertTriangle size={9} className="shrink-0" />
+                        <span>
+                            時間不及：晚於下站開始時間（延誤約 {delayMinutes} 分）
+                            {targetLabel ? ` · ${targetLabel}` : ""}
+                        </span>
+                    </span>
+                </div>
+            );
+        }
         if (freeGapMinutes < 15) return null;
         return <div className="flex items-center my-2 text-[11px] text-muted-foreground">
             <div className="w-12 sm:w-14 shrink-0" />
-            <span className="rounded-full border border-border px-2.5 py-1">自由活動 {formatMinutesToDuration(freeGapMinutes)}</span>
+            <span className="rounded-full border border-border px-2.5 py-1">
+                自由活動 {formatMinutesToDuration(freeGapMinutes)}
+                {targetLabel ? ` · ${targetLabel}` : ""}
+            </span>
         </div>;
     }
 
@@ -98,6 +119,11 @@ export const TransitConnectorNode: React.FC<TransitConnectorNodeProps> = ({
                     }`}
                 >
                     <span className={`font-semibold flex items-center gap-1 flex-wrap ${isPrinting ? "text-black" : "text-foreground"}`}>
+                        {prefixLabel && (
+                            <span className={isPrinting ? "text-black font-bold" : "opacity-75"}>
+                                {prefixLabel} ·
+                            </span>
+                        )}
                         {transit.arrivalTime ? (
                             <>
                                 <span className={isPrinting ? "text-black" : ""}>
@@ -115,6 +141,11 @@ export const TransitConnectorNode: React.FC<TransitConnectorNodeProps> = ({
                         ) : (
                             <span className={isPrinting ? "text-black" : ""}>
                                 前往下一站
+                            </span>
+                        )}
+                        {targetLabel && (
+                            <span className={isPrinting ? "text-black font-medium" : "opacity-75 font-medium"}>
+                                ({targetLabel})
                             </span>
                         )}
                     </span>

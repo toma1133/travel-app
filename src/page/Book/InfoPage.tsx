@@ -550,6 +550,8 @@ const InfoPage = ({
                 {!isPrinting && (
                     <ChecklistSection
                         tripId={tripId || "default"}
+                        companionNames={companionNames}
+                        tripMembers={tripMembers}
                         isEditing={isEditing}
                     />
                 )}
