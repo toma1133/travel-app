@@ -1,5 +1,5 @@
 import { toItineraryActivityForm, toItineraryVM, toItineraryUpdate } from "../../services/mappers/ItineraryMapper";
-import { currencyToTimeZone, getBrowserTimeZone } from "../../utils/DateTimeUtil";
+import { getBrowserTimeZone, resolveTripTimeZones } from "../../utils/DateTimeUtil";
 import { FormEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
 import { useIsMutating } from "@tanstack/react-query";
@@ -10,6 +10,7 @@ import useAuth from "../../hooks/UseAuth";
 import useMediaQuery from "../../hooks/UseMediaQuery";
 import useItinerarys from "../../hooks/itinerary/UseItinerarys";
 import useItineraryMutations from "../../hooks/itinerary/UseItineraryMutations";
+import useFlights from "../../hooks/info/UseFlights";
 import useTripPlacesBatch from "../../hooks/place/UseTripPlacesBatch";
 import SectionHeader from "../../components/common/SectionHeader";
 import DeleteModal from "../../components/common/DeleteModal";
@@ -47,6 +48,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const { id: paramsId } = useParams<{ id: string }>();
     const tripId = tripIdOverride || paramsId;
     const { data: itinerarys, isLoading } = useItinerarys(tripId);
+    const { data: flights } = useFlights(tripId);
     const { data: tripMembers = [] } = useTripMembers(tripId, !!tripId);
     const { options: memberOptions, nameMap: memberNameMap } = useMemo(
         () => buildMemberOptions(tripMembers, session?.user?.id),
@@ -72,8 +74,10 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
     const tripData = tripDataOverride || contextData?.tripData;
     const { setIsPageLoading } = useOutletContext<LayoutContextType>();
 
-    const tripLocalZone = currencyToTimeZone(tripData?.settings_config?.localCurrency);
-    const tripHomeZone = currencyToTimeZone(tripData?.settings_config?.homeCurrency);
+    const { localTimeZone: tripLocalZone, homeTimeZone: tripHomeZone } = useMemo(
+        () => resolveTripTimeZones(tripData, flights),
+        [tripData, flights]
+    );
 
     const isEditing = true;
     const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -336,6 +340,7 @@ const ItineraryPage = ({ isPrinting, tripDataOverride, tripIdOverride }: Itinera
                                     selectedDayId={selectedDayFilter}
                                     onSelectDay={setSelectedDayFilter}
                                     theme={tripData?.theme_config}
+                                    timeZone={tripLocalZone}
                                 />
                                 <ItineraryDayTabBar
                                     days={filteredItineraries || itinerarys}

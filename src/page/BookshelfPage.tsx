@@ -21,6 +21,7 @@ import LoadingMask from "../components/common/LoadingMask";
 import BookshelfSkeleton from "../components/common/skeletons/BookshelfSkeleton";
 import useTripsMembersBatch from "../hooks/tripMember/UseTripsMembersBatch";
 import { ImageVaultDB } from "../services/storage/ImageVaultDB";
+import { resolveTripTimeZones } from "../utils/DateTimeUtil";
 
 const BookshelfPage = () => {
     const { session } = useAuth();
@@ -243,7 +244,19 @@ const BookshelfPage = () => {
     const handleTripModalSubmit = async (e: FormEvent) => {
         e.preventDefault();
 
-        const tripData: TripVM = { ...formTrip };
+        const resolvedZones = resolveTripTimeZones(formTrip);
+        const tripData: TripVM = {
+            ...formTrip,
+            settings_config: formTrip.settings_config
+                ? {
+                      ...formTrip.settings_config,
+                      localTimeZone:
+                          formTrip.settings_config.localTimeZone ||
+                          resolvedZones.localTimeZone ||
+                          "",
+                  }
+                : formTrip.settings_config,
+        };
 
         try {
             if (tripModalMode === "create") {

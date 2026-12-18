@@ -160,6 +160,10 @@ const TripModal = ({
                         homeCurrency={formData.settings_config?.homeCurrency}
                         localCurrency={formData.settings_config?.localCurrency}
                         exchangeRate={formData.settings_config?.exchangeRate}
+                        localTimeZone={formData.settings_config?.localTimeZone}
+                        homeTimeZone={formData.settings_config?.homeTimeZone}
+                        tripTitle={formData.title}
+                        tripSubtitle={formData.subtitle}
                         onSettingChange={(name, value) => {
                             onSettingChange(name, value);
                         }}

@@ -1,6 +1,6 @@
 import {
-    currencyToTimeZone,
     getBrowserTimeZone,
+    resolveTripTimeZones,
 } from "../../utils/DateTimeUtil";
 import { toFlightForm } from "../../services/mappers/FlightMapper";
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
@@ -156,7 +156,8 @@ const InfoPage = ({
         const row = await placeRepo.getById(linkId);
 
         setIsPageLoading(false);
-        const placeVm = toPlaceVM(row!);
+        if (!row) return;
+        const placeVm = toPlaceVM(row);
         setPlace(placeVm);
         setIsPreviewModalOpen(true);
     };
@@ -171,11 +172,9 @@ const InfoPage = ({
     const [deleteType, setDeleteType] = useState("");
     const [deleteKey, setDeleteKey] = useState("");
 
-    const tripLocalZone = currencyToTimeZone(
-        tripData?.settings_config?.localCurrency,
-    );
-    const tripHomeZone = currencyToTimeZone(
-        tripData?.settings_config?.homeCurrency,
+    const { localTimeZone: tripLocalZone, homeTimeZone: tripHomeZone } = useMemo(
+        () => resolveTripTimeZones(tripData, flights),
+        [tripData, flights],
     );
 
     // --- Flight Modal Handlers ---
@@ -586,6 +585,9 @@ const InfoPage = ({
                     theme={tripData?.theme_config!}
                     onCloseBtnClick={handleCloseAccommodationModal}
                     onFormInputChange={handleAccommodationFormInputChange}
+                    onFormPatch={(patch) =>
+                        setFormAccommodation((prev) => ({ ...prev, ...patch }))
+                    }
                     onFormSubmit={handleAccommodationFormSubmit}
                 />
             )}

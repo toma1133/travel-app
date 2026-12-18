@@ -1,170 +1,17 @@
-import { useState, useRef, useEffect, useLayoutEffect, useMemo, useId } from "react";
+import { useState, useRef, useEffect, useMemo, useId } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check, Globe, Search, X } from "lucide-react";
-import { getBrowserTimeZone, getTimeZones } from "../../utils/DateTimeUtil";
+import {
+    AIRPORT_TIMEZONE_MAP,
+    TIMEZONE_ALIASES,
+    getBrowserTimeZone,
+    getTimeZones,
+} from "../../utils/DateTimeUtil";
+import { useFloatingDropdown } from "../../hooks/UseFloatingDropdown";
 
 const staticZones = getTimeZones();
 
-export const AIRPORT_TIMEZONE_MAP: Record<string, string> = {
-    // 中東轉機樞紐
-    DXB: "Asia/Dubai",
-    DWC: "Asia/Dubai",
-    AUH: "Asia/Dubai",
-    DOH: "Asia/Qatar",
-    // 英國與歐洲樞紐
-    LGW: "Europe/London",
-    LHR: "Europe/London",
-    STN: "Europe/London",
-    LTN: "Europe/London",
-    LCY: "Europe/London",
-    MAN: "Europe/London",
-    EDI: "Europe/London",
-    CDG: "Europe/Paris",
-    ORY: "Europe/Paris",
-    FRA: "Europe/Berlin",
-    MUC: "Europe/Berlin",
-    BER: "Europe/Berlin",
-    AMS: "Europe/Amsterdam",
-    FCO: "Europe/Rome",
-    MXP: "Europe/Rome",
-    MAD: "Europe/Madrid",
-    BCN: "Europe/Madrid",
-    ZRH: "Europe/Zurich",
-    GVA: "Europe/Zurich",
-    VIE: "Europe/Vienna",
-    PRG: "Europe/Prague",
-    BUD: "Europe/Budapest",
-    WAW: "Europe/Warsaw",
-    CPH: "Europe/Copenhagen",
-    ARN: "Europe/Stockholm",
-    OSL: "Europe/Oslo",
-    HEL: "Europe/Helsinki",
-    KEF: "Atlantic/Reykjavik",
-    IST: "Europe/Istanbul",
-    SAW: "Europe/Istanbul",
-    ATH: "Europe/Athens",
-    // 亞洲主要機場
-    TPE: "Asia/Taipei",
-    TSA: "Asia/Taipei",
-    KHH: "Asia/Taipei",
-    RMQ: "Asia/Taipei",
-    NRT: "Asia/Tokyo",
-    HND: "Asia/Tokyo",
-    KIX: "Asia/Tokyo",
-    FUK: "Asia/Tokyo",
-    CTS: "Asia/Tokyo",
-    OKA: "Asia/Tokyo",
-    NGO: "Asia/Tokyo",
-    ICN: "Asia/Seoul",
-    GMP: "Asia/Seoul",
-    PUS: "Asia/Seoul",
-    CJU: "Asia/Seoul",
-    HKG: "Asia/Hong_Kong",
-    MFM: "Asia/Macau",
-    BKK: "Asia/Bangkok",
-    DMK: "Asia/Bangkok",
-    HKT: "Asia/Bangkok",
-    CNX: "Asia/Bangkok",
-    SIN: "Asia/Singapore",
-    KUL: "Asia/Kuala_Lumpur",
-    SGN: "Asia/Ho_Chi_Minh",
-    HAN: "Asia/Ho_Chi_Minh",
-    MNL: "Asia/Manila",
-    CGK: "Asia/Jakarta",
-    DPS: "Asia/Jakarta",
-    PVG: "Asia/Shanghai",
-    SHA: "Asia/Shanghai",
-    PEK: "Asia/Shanghai",
-    PKX: "Asia/Shanghai",
-    CAN: "Asia/Shanghai",
-    SZX: "Asia/Shanghai",
-    // 美洲與大洋洲
-    JFK: "America/New_York",
-    EWR: "America/New_York",
-    LGA: "America/New_York",
-    BOS: "America/New_York",
-    IAD: "America/New_York",
-    DCA: "America/New_York",
-    ORD: "America/Chicago",
-    DFW: "America/Chicago",
-    LAX: "America/Los_Angeles",
-    SFO: "America/Los_Angeles",
-    SEA: "America/Los_Angeles",
-    LAS: "America/Los_Angeles",
-    YVR: "America/Vancouver",
-    YYZ: "America/Toronto",
-    YUL: "America/Toronto",
-    HNL: "Pacific/Honolulu",
-    SYD: "Australia/Sydney",
-    MEL: "Australia/Melbourne",
-    BNE: "Australia/Sydney",
-    PER: "Australia/Perth",
-    AKL: "Pacific/Auckland",
-    CHC: "Pacific/Auckland",
-};
-
-export const TIMEZONE_ALIASES: Record<string, string> = {
-    冰島: "Atlantic/Reykjavik",
-    雷克雅維克: "Atlantic/Reykjavik",
-    台灣: "Asia/Taipei",
-    臺灣: "Asia/Taipei",
-    台北: "Asia/Taipei",
-    臺北: "Asia/Taipei",
-    日本: "Asia/Tokyo",
-    東京: "Asia/Tokyo",
-    大阪: "Asia/Tokyo",
-    京都: "Asia/Tokyo",
-    沖繩: "Asia/Tokyo",
-    北海道: "Asia/Tokyo",
-    韓國: "Asia/Seoul",
-    首爾: "Asia/Seoul",
-    釜山: "Asia/Seoul",
-    濟州: "Asia/Seoul",
-    香港: "Asia/Hong_Kong",
-    澳門: "Asia/Macau",
-    泰國: "Asia/Bangkok",
-    曼谷: "Asia/Bangkok",
-    清邁: "Asia/Bangkok",
-    普吉: "Asia/Bangkok",
-    新加坡: "Asia/Singapore",
-    馬來西亞: "Asia/Kuala_Lumpur",
-    吉隆坡: "Asia/Kuala_Lumpur",
-    越南: "Asia/Ho_Chi_Minh",
-    胡志明: "Asia/Ho_Chi_Minh",
-    河內: "Asia/Ho_Chi_Minh",
-    杜拜: "Asia/Dubai",
-    阿聯酋: "Asia/Dubai",
-    多哈: "Asia/Qatar",
-    卡達: "Asia/Qatar",
-    倫敦: "Europe/London",
-    英國: "Europe/London",
-    巴黎: "Europe/Paris",
-    法國: "Europe/Paris",
-    德國: "Europe/Berlin",
-    柏林: "Europe/Berlin",
-    法蘭克福: "Europe/Berlin",
-    荷蘭: "Europe/Amsterdam",
-    阿姆斯特丹: "Europe/Amsterdam",
-    瑞士: "Europe/Zurich",
-    蘇黎世: "Europe/Zurich",
-    義大利: "Europe/Rome",
-    羅馬: "Europe/Rome",
-    米蘭: "Europe/Rome",
-    西班牙: "Europe/Madrid",
-    馬德里: "Europe/Madrid",
-    巴塞隆納: "Europe/Madrid",
-    土耳其: "Europe/Istanbul",
-    伊斯坦堡: "Europe/Istanbul",
-    紐約: "America/New_York",
-    洛杉磯: "America/Los_Angeles",
-    舊金山: "America/Los_Angeles",
-    西雅圖: "America/Los_Angeles",
-    夏威夷: "Pacific/Honolulu",
-    雪梨: "Australia/Sydney",
-    墨爾本: "Australia/Melbourne",
-    奧克蘭: "Pacific/Auckland",
-    紐西蘭: "Pacific/Auckland",
-};
+export { AIRPORT_TIMEZONE_MAP, TIMEZONE_ALIASES };
 
 export type TimeZoneSelectProps = {
     value?: string | null;
@@ -193,13 +40,6 @@ export default function TimeZoneSelect({
     const menuRef = useRef<HTMLDivElement>(null);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const menuId = useId();
-
-    const [menuPosition, setMenuPosition] = useState({
-        top: 0,
-        left: 0,
-        width: 0,
-        maxHeight: 280,
-    });
 
     const browserTimeZone = useMemo(() => getBrowserTimeZone(), []);
     const current = value || localTimeZone || browserTimeZone;
@@ -255,63 +95,12 @@ export default function TimeZoneSelect({
         });
     }, [allZones, searchQuery, browserTimeZone, localTimeZone, homeTimeZone]);
 
-    // 計算彈出選單位置（支援視窗防溢位與向上展開）
-    useLayoutEffect(() => {
-        if (!isOpen) return;
-
-        const updatePosition = () => {
-            const trigger = triggerRef.current;
-            if (!trigger) return;
-
-            const rect = trigger.getBoundingClientRect();
-            const viewport = window.visualViewport;
-            const viewportTop = viewport?.offsetTop ?? 0;
-            const viewportLeft = viewport?.offsetLeft ?? 0;
-            const viewportHeight = viewport?.height ?? window.innerHeight;
-            const viewportWidth = viewport?.width ?? window.innerWidth;
-            const margin = 8;
-            const gap = 4;
-            const preferredHeight = 300;
-
-            const below = viewportTop + viewportHeight - rect.bottom - gap - margin;
-            const above = rect.top - viewportTop - gap - margin;
-            const openAbove = below < 220 && above > below;
-            const maxHeight = Math.max(140, Math.min(preferredHeight, openAbove ? above : below));
-            const width = Math.min(
-                Math.max(rect.width, 260),
-                Math.max(0, viewportWidth - margin * 2)
-            );
-            const left = Math.max(
-                viewportLeft + margin,
-                Math.min(rect.left, viewportLeft + viewportWidth - width - margin)
-            );
-            const top = openAbove ? rect.top - gap - maxHeight : rect.bottom + gap;
-
-            setMenuPosition({
-                top,
-                left,
-                width,
-                maxHeight,
-            });
-        };
-
-        updatePosition();
-        window.addEventListener("resize", updatePosition);
-        window.addEventListener("scroll", updatePosition, true);
-        window.visualViewport?.addEventListener("resize", updatePosition);
-        window.visualViewport?.addEventListener("scroll", updatePosition);
-
-        const observer = new ResizeObserver(updatePosition);
-        if (triggerRef.current) observer.observe(triggerRef.current);
-
-        return () => {
-            window.removeEventListener("resize", updatePosition);
-            window.removeEventListener("scroll", updatePosition, true);
-            window.visualViewport?.removeEventListener("resize", updatePosition);
-            window.visualViewport?.removeEventListener("scroll", updatePosition);
-            observer.disconnect();
-        };
-    }, [isOpen]);
+    const menuPosition = useFloatingDropdown({
+        isOpen,
+        triggerRef,
+        preferredHeight: 300,
+        minWidth: 260,
+    });
 
     // 點擊外部自動關閉
     useEffect(() => {
@@ -350,13 +139,16 @@ export default function TimeZoneSelect({
         return () => window.removeEventListener("keydown", handleEscape, true);
     }, [isOpen]);
 
-    // 開啟時自動 focus 搜尋框
+    // 僅在桌面精確指標裝置自動 focus 搜尋框，避免行動裝置開啟選單即彈出虛擬鍵盤造成視窗跳動
     useEffect(() => {
         if (isOpen) {
-            const timer = window.setTimeout(() => {
-                searchInputRef.current?.focus();
-            }, 50);
-            return () => window.clearTimeout(timer);
+            const isCoarsePointer = window.matchMedia?.("(pointer: coarse)").matches;
+            if (!isCoarsePointer) {
+                const timer = window.setTimeout(() => {
+                    searchInputRef.current?.focus();
+                }, 50);
+                return () => window.clearTimeout(timer);
+            }
         } else {
             setSearchQuery("");
         }
@@ -428,11 +220,12 @@ export default function TimeZoneSelect({
                         style={{
                             position: "fixed",
                             top: menuPosition.top,
+                            bottom: menuPosition.bottom,
                             left: menuPosition.left,
                             width: menuPosition.width,
                             maxHeight: menuPosition.maxHeight,
                         }}
-                        className="z-[9999] bg-card text-card-foreground border border-border rounded-2xl shadow-xl flex flex-col p-2.5 animate-in fade-in slide-in-from-top-2 duration-150 font-[Noto_Sans_TC]"
+                        className="z-[9999] bg-card text-card-foreground border border-border rounded-2xl shadow-xl flex flex-col p-2.5 animate-in fade-in duration-150 font-[Noto_Sans_TC]"
                     >
                         {/* 選單標題與計數 */}
                         <div className="flex items-center justify-between pb-2 border-b border-border/50 mb-2 shrink-0">
@@ -456,6 +249,9 @@ export default function TimeZoneSelect({
                                 type="text"
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
+                                onFocus={() => {
+                                    triggerRef.current?.scrollIntoView({ block: "nearest" });
+                                }}
                                 placeholder="搜尋時區 (如 Taipei, Tokyo)..."
                                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-muted/60 border border-border/70 rounded-xl focus:outline-hidden focus:ring-1 focus:ring-primary text-foreground placeholder:text-muted-foreground/60"
                             />

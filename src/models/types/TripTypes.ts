@@ -8,6 +8,8 @@ export type TripSettingConf = {
     exchangeRate: number;
     homeCurrency: string;
     localCurrency: string;
+    localTimeZone?: string;
+    homeTimeZone?: string;
 };
 
 export type TripThemeConf = {

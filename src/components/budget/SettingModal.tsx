@@ -88,6 +88,8 @@ const SettingModal = ({
                         homeCurrency={setting?.homeCurrency}
                         localCurrency={setting?.localCurrency}
                         exchangeRate={setting?.exchangeRate}
+                        localTimeZone={setting?.localTimeZone}
+                        homeTimeZone={setting?.homeTimeZone}
                         onSettingChange={(name, value) => {
                             // Creating a synthetic event-like structure for the existing handler
                             onSettingChange({

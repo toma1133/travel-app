@@ -1,4 +1,4 @@
-import { ChangeEventHandler, FormEventHandler, MouseEventHandler } from "react";
+import { ChangeEvent, ChangeEventHandler, FormEventHandler, MouseEventHandler } from "react";
 import { Building2, Calendar, MapPin, Tag } from "lucide-react";
 import FormModal from "../common/FormModal";
 import type { AccommodationRow } from "../../models/types/AccommodationTypes";
@@ -11,6 +11,7 @@ type AccommodationModalProps = {
     theme: TripThemeConf | null;
     onCloseBtnClick: MouseEventHandler<HTMLButtonElement>;
     onFormInputChange: ChangeEventHandler<HTMLInputElement>;
+    onFormPatch?: (patch: Partial<AccommodationRow>) => void;
     onFormSubmit: FormEventHandler<HTMLFormElement>;
 };
 
@@ -20,8 +21,16 @@ const AccommodationModal = ({
     theme,
     onCloseBtnClick,
     onFormInputChange,
+    onFormPatch,
     onFormSubmit,
 }: AccommodationModalProps) => {
+    const emitFieldChange = (name: string, value: string) => {
+        onFormInputChange({
+            target: { name, value },
+            currentTarget: { name, value },
+        } as unknown as ChangeEvent<HTMLInputElement>);
+    };
+
     return (
         <FormModal
             formId="accommodation-form"
@@ -40,6 +49,40 @@ const AccommodationModal = ({
                         飯店與地點
                     </span>
                     <div className="bg-muted/30 border border-border/70 rounded-2xl overflow-hidden divide-y divide-border/60 shadow-2xs">
+                        {/* 連結地點 */}
+                        <div className="p-3.5 bg-card/80">
+                            <label
+                                htmlFor="link_id"
+                                className="font-bold uppercase mb-1.5 flex items-center text-muted-foreground text-[11px]"
+                            >
+                                <Tag size={12} className="mr-1 text-primary" /> 連結地點清單 (選取後自動帶入名稱與地址)
+                            </label>
+                            <PlaceLinkAutocomplete
+                                tripId={formData.trip_id}
+                                name="link_id"
+                                value={formData.link_id}
+                                onChange={onFormInputChange}
+                                onPlaceSelect={(place) => {
+                                    const patch: Partial<AccommodationRow> = {
+                                        link_id: place.id,
+                                    };
+                                    if (place.name) {
+                                        patch.name = place.name;
+                                    }
+                                    if (place.info?.loc) {
+                                        patch.address = place.info.loc;
+                                    }
+                                    if (onFormPatch) {
+                                        onFormPatch(patch);
+                                    } else {
+                                        emitFieldChange("link_id", place.id);
+                                        if (place.name) emitFieldChange("name", place.name);
+                                        if (place.info?.loc) emitFieldChange("address", place.info.loc);
+                                    }
+                                }}
+                            />
+                        </div>
+
                         {/* 住宿名稱 */}
                         <div className="p-3.5 bg-card/80 flex items-center gap-3">
                             <div className="w-6 h-6 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center font-bold text-xs shrink-0">
@@ -72,22 +115,6 @@ const AccommodationModal = ({
                                 onChange={onFormInputChange}
                                 placeholder="例如：京都市下京區東鹽小路町 680"
                                 className="flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground/40 outline-none font-medium"
-                            />
-                        </div>
-
-                        {/* 連結地點 */}
-                        <div className="p-3.5 bg-card/80">
-                            <label
-                                htmlFor="link_id"
-                                className="font-bold uppercase mb-1.5 flex items-center text-muted-foreground text-[11px]"
-                            >
-                                <Tag size={12} className="mr-1 text-primary" /> 連結地點清單 (可自動帶入導航與營業資訊)
-                            </label>
-                            <PlaceLinkAutocomplete
-                                tripId={formData.trip_id}
-                                name="link_id"
-                                value={formData.link_id}
-                                onChange={onFormInputChange}
                             />
                         </div>
                     </div>

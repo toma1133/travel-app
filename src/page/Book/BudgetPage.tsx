@@ -1,4 +1,4 @@
-import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import React, { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useOutletContext, useParams } from "react-router-dom";
 import { useIsMutating } from "@tanstack/react-query";
 import { Calculator, Camera, Loader2, Plus } from "lucide-react";
@@ -11,7 +11,7 @@ import usePaymentMethods from "../../hooks/budget/UsePaymentMethods";
 import usePaymentMethodMutations from "../../hooks/budget/UsePaymentMethodMutations";
 import usePlaces from "../../hooks/place/UsePlaces";
 import { ImageVaultDB } from "../../services/storage/ImageVaultDB";
-import { prepareBudgetForSave } from "../../utils/BudgetReceiptUtil";
+import { createNewBudgetDraft, prepareBudgetForSave } from "../../utils/BudgetReceiptUtil";
 import { compressImage } from "../../utils/ImageCompressor";
 import useProfiles from "../../hooks/profile/UseProfiles";
 import useTripMembers from "../../hooks/tripMember/UseTripMembers";
@@ -135,16 +135,21 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
     const [isCurrencyConverterOpen, setIsCurrencyConverterOpen] = useState(false);
     const [isSmartSettlementModalOpen, setIsSmartSettlementModalOpen] = useState(false);
     const [budgetModalMode, setBudgetModalMode] = useState<"create" | "edit">("create");
-    const initialBudgetState: BudgetRow = useMemo(() => ({
-        amount: 0, category: "food", created_at: null,
-        currency_code: tripData?.settings_config?.localCurrency || "",
-        expense_date: moment().format("YYYY-MM-DD"), id: crypto.randomUUID(),
-        payment_method_id: paymentMethods?.[0]?.id || "",
-        title: "", notes: "", trip_id: tripId || "", updated_at: null,
-        user_id: session ? session.user.id : "", split_with: [],
-        is_payer_included: true, settled_with: [],
-    }), [tripId, session, tripData, paymentMethods]);
-    const [formBudget, setFormBudget] = useState<BudgetRow>(initialBudgetState);
+    const buildInitialBudget = useCallback(
+        (overrides?: Partial<BudgetRow>): BudgetRow =>
+            createNewBudgetDraft({
+                tripId,
+                userId: session?.user.id,
+                localCurrency: tripData?.settings_config?.localCurrency,
+                defaultPaymentMethodId: paymentMethods?.[0]?.id,
+                overrides: {
+                    expense_date: moment().format("YYYY-MM-DD"),
+                    ...overrides,
+                },
+            }),
+        [tripId, session, tripData, paymentMethods]
+    );
+    const [formBudget, setFormBudget] = useState<BudgetRow>(() => buildInitialBudget());
     const budgetCategory = useMemo(() => CATEGORY_DEFINITIONS.map((cat) => ({ id: cat.id, name: cat.label, icon: cat.icon })), []);
 
     // Payment Setting hook
@@ -235,15 +240,14 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
             setReceiptDraft({ parsed, file, previewUrl: URL.createObjectURL(file) });
             setBudgetModalMode("create");
             const payerId = session?.user.id || "";
-            setFormBudget({
-                ...initialBudgetState, id: crypto.randomUUID(),
+            setFormBudget(buildInitialBudget({
                 title: parsed.store_name, notes: parsed.original_store_name || "",
                 category: parsed.category || "other", amount: parsed.total_amount,
                 currency_code: parsed.currency, expense_date: parsed.date,
                 receipt_items: parsed.items.length > 0 ? parsed.items : null,
                 split_with: Array.from(new Set(parsed.items.flatMap((item) => item.split_with))).filter((id) => id !== payerId),
                 is_payer_included: true,
-            });
+            }));
             setIsBudgetModalOpen(true);
         } catch (err) {
             console.error("收據辨識出錯:", err);
@@ -270,7 +274,9 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
         }
         savingBudgetRef.current = true;
         setIsSavingBudget(true);
-        const row = prepareBudgetForSave(formBudget, splitMode);
+        const row = prepareBudgetForSave(formBudget, splitMode, {
+            ensureFreshId: budgetModalMode === "create",
+        });
         try {
             if (budgetModalMode === "create") await insertBudget.mutateAsync(row);
             else await updateBudget.mutateAsync(row);
@@ -290,7 +296,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                 }
             }
             setReceiptDraft(null);
-            setFormBudget(initialBudgetState);
+            setFormBudget(buildInitialBudget());
             setIsBudgetModalOpen(false);
         } catch (err) {
             console.error(err);
@@ -339,13 +345,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                         <QuickExpenseBar
                             onQuickAdd={(catId) => {
                                 setBudgetModalMode("create");
-                                setFormBudget({
-                                    ...initialBudgetState,
-                                    id: crypto.randomUUID(),
-                                    category: catId,
-                                    currency_code: tripData?.settings_config?.localCurrency || "",
-                                    payment_method_id: paymentMethods?.[0]?.id || "",
-                                });
+                                setFormBudget(buildInitialBudget({ category: catId }));
                                 setIsBudgetModalOpen(true);
                             }}
                             onReceiptFileSelected={handleReceiptFileSelected}
@@ -447,7 +447,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                         }
                         onAddTransaction={() => {
                             setBudgetModalMode("create");
-                            setFormBudget(initialBudgetState);
+                            setFormBudget(buildInitialBudget());
                             setIsBudgetModalOpen(true);
                         }}
                         onReceiptFileSelected={handleReceiptFileSelected}
@@ -581,7 +581,7 @@ const BudgetPage: React.FC<BudgetPageProps> = ({
                                 colorClass: "bg-primary text-primary-foreground",
                                 onClick: () => {
                                     setBudgetModalMode("create");
-                                    setFormBudget(initialBudgetState);
+                                    setFormBudget(buildInitialBudget());
                                     setIsBudgetModalOpen(true);
                                 },
                             },
